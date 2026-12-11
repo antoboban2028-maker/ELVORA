@@ -1,0 +1,71 @@
+# ELVORA Machine Learning Datasets
+
+This folder holds datasets used to train ELVORA's cardamom grading and price prediction models.
+**No synthetic or fabricated records are included by default.**
+
+---
+
+## 1. Cardamom Image Classification Dataset (Grade A / Grade B / Grade C)
+
+Place labeled cardamom images inside `backend/ml/datasets/cardamom_images/` using the following folder structure:
+
+```text
+backend/ml/datasets/cardamom_images/
+├── Grade_A/
+│   ├── sample_001.jpg
+│   └── ...
+├── Grade_B/
+│   ├── sample_001.jpg
+│   └── ...
+└── Grade_C/
+    ├── sample_001.jpg
+    └── ...
+```
+
+### Requirements
+- Supported image extensions: `.jpg`, `.jpeg`, `.png`, `.webp`
+- Each class folder (`Grade_A`, `Grade_B`, `Grade_C`) must contain at least **10 valid readable images** (30+ total recommended, 50+ per class ideal for transfer learning).
+- Grade definitions:
+  - `Grade_A`: Top-grade bold green cardamom (e.g., AGEB / 8mm+)
+  - `Grade_B`: Medium green cardamom (e.g., AGB / 7mm+)
+  - `Grade_C`: Standard / smaller / lighter pods (e.g., AGS / mixed)
+
+### Training Command
+```bash
+venv\Scripts\python.exe backend\ml\train_grading_cnn.py
+```
+This trains a PyTorch `MobileNetV2` transfer-learning classifier (`224x224` RGB normalization, train/validation split) and saves:
+- `backend/ml/models/cardamom_grade_cnn.pt`
+- `backend/ml/models/cardamom_grade_metadata.json`
+
+---
+
+## 2. Historical Cardamom Price Dataset (Random Forest Regressor)
+
+By default, `train_price_model.py` extracts historical lots and auction bids directly from ELVORA's Django database (`Lot` and `Bid` tables).
+
+You may also place an optional CSV file at:
+`backend/ml/datasets/price_history/cardamom_prices.csv`
+
+### Required CSV Columns (if using an external CSV)
+| Column | Type | Description |
+| :--- | :--- | :--- |
+| `grade` | string | Cardamom grade (`Grade A`, `Grade B`, `Grade C`, `AGEB`, `AGB`, `AGS`, etc.) |
+| `moisture` | float | Moisture percentage (`0` - `100`) |
+| `quantity` | float | Lot weight in `kg` (`> 0`) |
+| `location` | string | Market / growing region (e.g., `Kumily, Idukki`) |
+| `harvest_month` | int (1-12) | Optional harvest month (`1` - `12`) |
+| `bid_count` | int | Optional number of bids (`>= 0`) |
+| `expected_price_per_kg` | float | Optional base expected price per kg |
+| `actual_price_per_kg` | float | **Target variable** (`> 0`): final sold/auction price per kg |
+
+### Minimum Dataset Guardrail
+- At least **15 valid records** with positive prices are required before training is permitted (prevents overfitting/misleading metrics on tiny samples).
+
+### Training Command
+```bash
+venv\Scripts\python.exe backend\ml\train_price_model.py
+```
+This trains a scikit-learn `RandomForestRegressor` pipeline, evaluates `MAE`, `RMSE`, and `R²` on a held-out test split, and saves:
+- `backend/ml/models/cardamom_price_rf.joblib`
+- `backend/ml/models/cardamom_price_metadata.json`

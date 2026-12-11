@@ -22,7 +22,7 @@ from prepare_datasets import (  # noqa: E402
 )
 
 
-def build_mobilenet_v2(num_classes: int = 3, use_pretrained: bool = True):
+def build_mobilenet_v2(num_classes: int = 4, use_pretrained: bool = True):
     import torch.nn as nn
     from torchvision import models
 
@@ -57,6 +57,7 @@ def train_grading_model(
 ):
     import torch
     import torch.nn as nn
+    from sklearn.metrics import classification_report, confusion_matrix
     from sklearn.model_selection import train_test_split
     from torch.utils.data import DataLoader, Dataset
     from torchvision import transforms
@@ -70,7 +71,8 @@ def train_grading_model(
             "Insufficient or missing cardamom image dataset. "
             f"Directory: {inspection['dataset_dir']}. "
             f"Counts: {inspection['class_counts']}. "
-            f"Need at least {min_per_class} readable images in each of Grade_A, Grade_B, and Grade_C."
+            f"Need at least {min_per_class} readable images in each of "
+            "Premium, Standard, Substandard, and Defects."
         )
 
     samples = inspection["samples"]
@@ -132,7 +134,9 @@ def train_grading_model(
 
     best_val_acc = -1.0
     best_state = None
-    last_val_loss = 0.0
+    best_val_loss = 0.0
+    best_val_preds = []
+    best_val_targets = []
 
     for _epoch in range(epochs):
         model.train()
@@ -148,6 +152,8 @@ def train_grading_model(
         correct = 0
         total = 0
         val_loss_sum = 0.0
+        epoch_preds = []
+        epoch_targets = []
         with torch.no_grad():
             for inputs, targets in val_loader:
                 inputs, targets = inputs.to(device), targets.to(device)
@@ -157,18 +163,46 @@ def train_grading_model(
                 preds = outputs.argmax(dim=1)
                 correct += int((preds == targets).sum().item())
                 total += int(targets.size(0))
+                epoch_preds.extend(preds.cpu().tolist())
+                epoch_targets.extend(targets.cpu().tolist())
 
         val_acc = correct / max(1, total)
-        last_val_loss = val_loss_sum / max(1, total)
+        epoch_val_loss = val_loss_sum / max(1, total)
         if val_acc >= best_val_acc:
             best_val_acc = val_acc
+            best_val_loss = epoch_val_loss
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+            best_val_preds = epoch_preds
+            best_val_targets = epoch_targets
 
     out_dir.mkdir(parents=True, exist_ok=True)
     model_path = out_dir / "cardamom_grade_cnn.pt"
     metadata_path = out_dir / "cardamom_grade_metadata.json"
 
     class_labels = [GRADE_DISPLAY_MAP[c] for c in GRADE_CLASSES]
+    label_indices = list(range(len(class_labels)))
+
+    cm = confusion_matrix(
+        best_val_targets, best_val_preds, labels=label_indices
+    ).tolist()
+    report = classification_report(
+        best_val_targets,
+        best_val_preds,
+        labels=label_indices,
+        target_names=class_labels,
+        output_dict=True,
+        zero_division=0,
+    )
+    per_class_metrics = {
+        cls_name: {
+            "precision": round(float(report[cls_name]["precision"]), 4),
+            "recall": round(float(report[cls_name]["recall"]), 4),
+            "f1_score": round(float(report[cls_name]["f1-score"]), 4),
+            "support": int(report[cls_name]["support"]),
+        }
+        for cls_name in class_labels
+    }
+
     torch.save(
         {
             "architecture": "mobilenet_v2",
@@ -181,7 +215,7 @@ def train_grading_model(
     )
 
     metadata = {
-        "model_name": "ELVORA Cardamom CNN Classifier (MobileNetV2 Transfer Learning)",
+        "model_name": "ELVORA 4-Class Cardamom CNN Classifier (MobileNetV2 Transfer Learning)",
         "architecture": "mobilenet_v2",
         "pretrained_backbone": pretrained_used,
         "classes": class_labels,
@@ -194,7 +228,9 @@ def train_grading_model(
         "val_size": len(val_paths),
         "epochs": epochs,
         "val_accuracy": round(best_val_acc, 4),
-        "val_loss": round(last_val_loss, 4),
+        "val_loss": round(best_val_loss, 4),
+        "per_class_metrics": per_class_metrics,
+        "confusion_matrix": cm,
     }
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 

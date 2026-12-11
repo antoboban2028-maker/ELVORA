@@ -4,13 +4,10 @@ import { apiFetch, extractErrorMessage, parseJsonSafe } from "./api";
 
 const GRADE_OPTIONS = [
   "",
-  "Grade A",
-  "Grade B",
-  "Grade C",
-  "AGEB (Alleppey Green Extra Bold)",
-  "AGB (Alleppey Green Bold)",
-  "AGS (Alleppey Green Superior)",
-  "Mixed / Standard",
+  "Premium",
+  "Standard",
+  "Substandard",
+  "Defects",
 ];
 
 function toLocalDateTimeInput(isoStr) {
@@ -211,6 +208,9 @@ export default function EditLotModal({ lot, onClose, onSaved }) {
                     {g || "Select grade (optional)"}
                   </option>
                 ))}
+                {form.grade && !GRADE_OPTIONS.includes(form.grade) && (
+                  <option value={form.grade}>{form.grade}</option>
+                )}
               </select>
             </div>
           </div>

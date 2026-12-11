@@ -11,13 +11,10 @@ import {
 
 const GRADE_OPTIONS = [
   "",
-  "Grade A",
-  "Grade B",
-  "Grade C",
-  "AGEB (Alleppey Green Extra Bold)",
-  "AGB (Alleppey Green Bold)",
-  "AGS (Alleppey Green Superior)",
-  "Mixed / Standard",
+  "Premium",
+  "Standard",
+  "Substandard",
+  "Defects",
 ];
 
 export default function AddLot() {

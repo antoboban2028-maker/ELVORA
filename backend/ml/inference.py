@@ -8,6 +8,7 @@ from .prepare_datasets import (
     DEFAULT_MIN_IMAGES_PER_CLASS,
     DEFAULT_MIN_PRICE_RECORDS,
     GRADE_CLASSES,
+    GRADE_DISPLAY_MAP,
     IMAGE_DATASET_DIR,
     MODELS_DIR,
     PRICE_CSV_PATH,
@@ -58,21 +59,23 @@ def get_grading_model_status(
     metadata = _read_metadata(meta_path)
     model_trained = model_path.exists() and model_path.is_file()
 
+    supported_classes = [GRADE_DISPLAY_MAP[c] for c in GRADE_CLASSES]
+
     return {
         "model_trained": model_trained,
         "status": "trained" if model_trained else "untrained",
-        "supported_classes": ["Grade A", "Grade B", "Grade C"],
+        "supported_classes": supported_classes,
         "model_path": str(model_path),
         "model_info": metadata if model_trained else None,
         "dataset_status": dataset_status,
         "training_command": "python backend/ml/train_grading_cnn.py",
         "message": (
-            "Trained MobileNetV2 cardamom grading model is loaded and ready."
+            "Trained 4-class MobileNetV2 cardamom grading model is loaded and ready."
             if model_trained
             else (
                 "No trained cardamom image classification model is available yet. "
-                "Add labeled images into Grade_A, Grade_B, and Grade_C folders and run "
-                "backend/ml/train_grading_cnn.py."
+                "Add labeled images into Premium, Standard, Substandard, and Defects "
+                "folders and run backend/ml/train_grading_cnn.py."
             )
         ),
     }
@@ -87,7 +90,7 @@ def _load_grading_model(models_dir: Path | None = None):
     if not model_path.exists():
         raise ModelNotTrainedError(
             "No trained cardamom grading CNN model found. Please provide a labeled "
-            "dataset (Grade_A, Grade_B, Grade_C) and run train_grading_cnn.py."
+            "dataset (Premium, Standard, Substandard, Defects) and run train_grading_cnn.py."
         )
 
     mtime = model_path.stat().st_mtime

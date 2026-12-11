@@ -133,6 +133,10 @@ export default function AIGrading() {
   }
 
   const isTrained = Boolean(modelStatus?.model_trained);
+  const supportedClasses =
+    modelStatus?.supported_classes && modelStatus.supported_classes.length > 0
+      ? modelStatus.supported_classes
+      : ["Premium", "Standard", "Substandard", "Defects"];
   const classCounts = modelStatus?.dataset_status?.class_counts || {};
   const modelInfo = result?.model_info || modelStatus?.model_info;
 
@@ -154,7 +158,7 @@ export default function AIGrading() {
               AI Cardamom Grading (CNN Classifier)
             </h1>
             <p className="mt-1 text-sm text-gray-600">
-              Classify cardamom pods into Grade A, Grade B, or Grade C using a trained MobileNetV2 transfer-learning model.
+              Classify cardamom pods into {supportedClasses.join(", ")} using a trained MobileNetV2 transfer-learning model.
             </p>
           </div>
           <span
@@ -200,8 +204,8 @@ export default function AIGrading() {
                   {modelStatus?.message} ELVORA does not generate fake predictions when no trained model exists.
                 </p>
 
-                <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                  {["Grade A", "Grade B", "Grade C"].map((cls) => (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {supportedClasses.map((cls) => (
                     <div
                       key={cls}
                       className="rounded-xl border border-[#e5dfcf] bg-white p-3 text-xs"
@@ -223,10 +227,16 @@ export default function AIGrading() {
                   <span>
                     Place images in{" "}
                     <code className="font-semibold">
-                      backend/ml/datasets/cardamom_images/Grade_A
-                    </code>
-                    , <code className="font-semibold">Grade_B</code>, and{" "}
-                    <code className="font-semibold">Grade_C</code>, then run{" "}
+                      backend/ml/datasets/cardamom_images/
+                    </code>{" "}
+                    under{" "}
+                    {supportedClasses.map((cls, idx) => (
+                      <span key={cls}>
+                        <code className="font-semibold">{cls}</code>
+                        {idx < supportedClasses.length - 1 ? ", " : ""}
+                      </span>
+                    ))}
+                    , then run{" "}
                     <code className="font-semibold">
                       {modelStatus?.training_command || "python backend/ml/train_grading_cnn.py"}
                     </code>
@@ -321,7 +331,9 @@ export default function AIGrading() {
                 <p className="text-sm font-medium">
                   {isTrained
                     ? "Upload a cardamom image and click Classify Cardamom Grade to view the predicted grade and confidence."
-                    : "Once a trained CNN model is available, upload an image here to get Grade A / Grade B / Grade C predictions and confidence."}
+                    : `Once a trained CNN model is available, upload an image here to get ${supportedClasses.join(
+                        " / "
+                      )} predictions and confidence.`}
                 </p>
               </div>
             ) : (
@@ -380,6 +392,25 @@ export default function AIGrading() {
                     Processed input image: {result.image_dimensions.width} ×{" "}
                     {result.image_dimensions.height}px
                   </p>
+                )}
+
+                {modelInfo?.per_class_metrics && (
+                  <div>
+                    <h3 className="mb-2 text-sm font-bold text-[#203d2e]">
+                      Validation Per-Class Metrics
+                    </h3>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      {Object.entries(modelInfo.per_class_metrics).map(([cls, m]) => (
+                        <div key={cls} className="rounded-xl bg-[#faf8f2] p-2.5 border border-[#e5dfcf]">
+                          <p className="font-bold text-[#203d2e]">{cls}</p>
+                          <p className="mt-0.5 text-gray-600">
+                            P: {(m.precision * 100).toFixed(0)}% • R: {(m.recall * 100).toFixed(0)}% • F1:{" "}
+                            {(m.f1_score * 100).toFixed(0)}%
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 {user?.role === "farmer" && (

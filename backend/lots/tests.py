@@ -13,6 +13,7 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from accounts.models import Profile
+from ml.prepare_datasets import normalize_grade_label
 from ml.train_grading_cnn import train_grading_model
 from ml.train_price_model import train_price_model
 from .models import Lot, Bid
@@ -187,6 +188,14 @@ class LotsAuctionAndAITests(APITestCase):
                 self.assertEqual(grade_status.status_code, status.HTTP_200_OK)
                 self.assertFalse(grade_status.data["model_trained"])
                 self.assertEqual(grade_status.data["status"], "untrained")
+                self.assertEqual(
+                    grade_status.data["supported_classes"],
+                    ["Premium", "Standard", "Substandard", "Defects"],
+                )
+                self.assertEqual(
+                    set(grade_status.data["dataset_status"]["class_counts"].keys()),
+                    {"Premium", "Standard", "Substandard", "Defects"},
+                )
 
                 # Invalid/corrupt image returns 400
                 bad_file = SimpleUploadedFile(
@@ -252,16 +261,24 @@ class LotsAuctionAndAITests(APITestCase):
                 )
 
     def test_ml_training_and_api_inference_end_to_end(self):
+        # Verify 4-class grade normalization (Substandard must not match Standard)
+        self.assertEqual(normalize_grade_label("Premium"), "Premium")
+        self.assertEqual(normalize_grade_label("Standard"), "Standard")
+        self.assertEqual(normalize_grade_label("Substandard"), "Substandard")
+        self.assertEqual(normalize_grade_label("Defects"), "Defects")
+        self.assertEqual(normalize_grade_label("AGEB (Extra Bold)"), "Premium")
+
         with tempfile.TemporaryDirectory() as tmp_dir:
             tmp_path = Path(tmp_dir)
             ds_dir = tmp_path / "images"
             models_dir = tmp_path / "models"
 
-            # Create isolated sample images for Grade_A, Grade_B, Grade_C
+            # Create isolated sample images for Premium, Standard, Substandard, Defects
             class_colors = {
-                "Grade_A": (35, 165, 55),
-                "Grade_B": (110, 145, 70),
-                "Grade_C": (150, 120, 75),
+                "Premium": (35, 165, 55),
+                "Standard": (95, 145, 70),
+                "Substandard": (145, 130, 75),
+                "Defects": (110, 70, 50),
             }
             for cls_folder, rgb in class_colors.items():
                 cls_path = ds_dir / cls_folder
@@ -270,7 +287,7 @@ class LotsAuctionAndAITests(APITestCase):
                     img_path = cls_path / f"sample_{idx}.png"
                     Image.new("RGB", (64, 64), color=rgb).save(img_path, format="PNG")
 
-            # Train real PyTorch MobileNetV2 classifier in temp directory
+            # Train real 4-class PyTorch MobileNetV2 classifier in temp directory
             cnn_out = train_grading_model(
                 dataset_dir=ds_dir,
                 models_dir=models_dir,
@@ -279,13 +296,24 @@ class LotsAuctionAndAITests(APITestCase):
                 min_per_class=5,
                 use_pretrained=False,
             )
-            self.assertIn("val_accuracy", cnn_out["metadata"])
+            cnn_meta = cnn_out["metadata"]
+            self.assertIn("val_accuracy", cnn_meta)
+            self.assertEqual(
+                cnn_meta["classes"],
+                ["Premium", "Standard", "Substandard", "Defects"],
+            )
+            self.assertEqual(len(cnn_meta["confusion_matrix"]), 4)
+            self.assertEqual(len(cnn_meta["confusion_matrix"][0]), 4)
+            self.assertEqual(
+                set(cnn_meta["per_class_metrics"].keys()),
+                {"Premium", "Standard", "Substandard", "Defects"},
+            )
 
             # Populate 15 historical lots in test DB to train Random Forest Regressor
             for i in range(15):
-                grade = ["Grade A", "Grade B", "Grade C"][i % 3]
+                grade = ["Premium", "Standard", "Substandard", "Defects"][i % 4]
                 moisture = Decimal(str(9.5 + (i % 6)))
-                base_price = Decimal(str(2800 - (i % 3) * 350 - (i % 5) * 40))
+                base_price = Decimal(str(2900 - (i % 4) * 350 - (i % 5) * 40))
                 Lot.objects.create(
                     farmer=self.farmer,
                     lot_name=f"Hist Lot {i}",
@@ -310,7 +338,7 @@ class LotsAuctionAndAITests(APITestCase):
             ):
                 self.client.force_authenticate(user=self.farmer)
 
-                # CNN Grade inference
+                # CNN Grade inference across 4 classes
                 buf = io.BytesIO()
                 Image.new("RGB", (64, 64), color=(35, 165, 55)).save(buf, format="PNG")
                 buf.seek(0)
@@ -324,10 +352,12 @@ class LotsAuctionAndAITests(APITestCase):
                 self.assertTrue(grade_res.data["model_trained"])
                 self.assertIn(
                     grade_res.data["predicted_grade"],
-                    ["Grade A", "Grade B", "Grade C"],
+                    ["Premium", "Standard", "Substandard", "Defects"],
                 )
                 self.assertGreater(grade_res.data["confidence"], 0)
-                self.assertEqual(len(grade_res.data["class_probabilities"]), 3)
+                self.assertEqual(len(grade_res.data["class_probabilities"]), 4)
+                self.assertIn("per_class_metrics", grade_res.data["model_info"])
+                self.assertIn("confusion_matrix", grade_res.data["model_info"])
 
                 # Random Forest Price inference
                 price_res = self.client.post(
@@ -335,7 +365,7 @@ class LotsAuctionAndAITests(APITestCase):
                     {
                         "moisture": "10.5",
                         "quantity": "120",
-                        "grade": "Grade A",
+                        "grade": "Premium",
                         "location": "Kumily, Idukki",
                         "expected_price_per_kg": "2600",
                         "harvest_month": "11",

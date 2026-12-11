@@ -10,11 +10,12 @@ IMAGE_DATASET_DIR = DATASETS_DIR / "cardamom_images"
 PRICE_CSV_PATH = DATASETS_DIR / "price_history" / "cardamom_prices.csv"
 MODELS_DIR = ML_DIR / "models"
 
-GRADE_CLASSES = ["Grade_A", "Grade_B", "Grade_C"]
+GRADE_CLASSES = ["Premium", "Standard", "Substandard", "Defects"]
 GRADE_DISPLAY_MAP = {
-    "Grade_A": "Grade A",
-    "Grade_B": "Grade B",
-    "Grade_C": "Grade C",
+    "Premium": "Premium",
+    "Standard": "Standard",
+    "Substandard": "Substandard",
+    "Defects": "Defects",
 }
 VALID_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
@@ -23,17 +24,19 @@ DEFAULT_MIN_PRICE_RECORDS = 15
 
 
 def normalize_grade_label(raw_grade: str) -> str:
-    """Normalize stored grade strings into canonical categories where possible."""
+    """Normalize stored grade strings into canonical 4-class categories where possible."""
     text = (raw_grade or "").strip()
     if not text:
         return "Unspecified"
     lower = text.lower()
-    if "grade a" in lower or "ageb" in lower or "extra bold" in lower:
-        return "Grade A"
-    if "grade b" in lower or "agb" in lower:
-        return "Grade B"
-    if "grade c" in lower or "ags" in lower or "superior" in lower:
-        return "Grade C"
+    if "defects" in lower or "defect" in lower or "damaged" in lower or "rejected" in lower:
+        return "Defects"
+    if "substandard" in lower or "sub-standard" in lower or "ags" in lower or "superior" in lower or "grade c" in lower:
+        return "Substandard"
+    if "premium" in lower or "ageb" in lower or "extra bold" in lower or "grade a" in lower:
+        return "Premium"
+    if "standard" in lower or "agb" in lower or "grade b" in lower:
+        return "Standard"
     return text
 
 
@@ -41,7 +44,7 @@ def inspect_image_dataset(
     dataset_dir: Path | None = None,
     min_per_class: int = DEFAULT_MIN_IMAGES_PER_CLASS,
 ):
-    """Scan Grade_A, Grade_B, and Grade_C directories and verify readable images."""
+    """Scan Premium, Standard, Substandard, and Defects directories and verify readable images."""
     root = Path(dataset_dir) if dataset_dir else IMAGE_DATASET_DIR
     class_counts = {}
     valid_samples = []

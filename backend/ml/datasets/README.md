@@ -5,36 +5,40 @@ This folder holds datasets used to train ELVORA's cardamom grading and price pre
 
 ---
 
-## 1. Cardamom Image Classification Dataset (Grade A / Grade B / Grade C)
+## 1. Cardamom Image Classification Dataset (4 Classes)
 
 Place labeled cardamom images inside `backend/ml/datasets/cardamom_images/` using the following folder structure:
 
 ```text
 backend/ml/datasets/cardamom_images/
-├── Grade_A/
+├── Premium/
 │   ├── sample_001.jpg
 │   └── ...
-├── Grade_B/
+├── Standard/
 │   ├── sample_001.jpg
 │   └── ...
-└── Grade_C/
+├── Substandard/
+│   ├── sample_001.jpg
+│   └── ...
+└── Defects/
     ├── sample_001.jpg
     └── ...
 ```
 
 ### Requirements
 - Supported image extensions: `.jpg`, `.jpeg`, `.png`, `.webp`
-- Each class folder (`Grade_A`, `Grade_B`, `Grade_C`) must contain at least **10 valid readable images** (30+ total recommended, 50+ per class ideal for transfer learning).
-- Grade definitions:
-  - `Grade_A`: Top-grade bold green cardamom (e.g., AGEB / 8mm+)
-  - `Grade_B`: Medium green cardamom (e.g., AGB / 7mm+)
-  - `Grade_C`: Standard / smaller / lighter pods (e.g., AGS / mixed)
+- Each class folder (`Premium`, `Standard`, `Substandard`, `Defects`) must contain at least **10 valid readable images** (40+ total minimum; 50+ per class recommended for reliable transfer learning).
+- Class definitions:
+  - `Premium`: High-quality bold green, uniform, well-dried cardamom pods (e.g., AGEB / 8mm+)
+  - `Standard`: Good commercial-grade green cardamom pods (e.g., AGB / 7mm+)
+  - `Substandard`: Smaller, paler, or unevenly sized pods (e.g., AGS / lower grade)
+  - `Defects`: Split, shriveled, discolored, moldy, pest-damaged, or foreign-matter pods
 
 ### Training Command
 ```bash
 venv\Scripts\python.exe backend\ml\train_grading_cnn.py
 ```
-This trains a PyTorch `MobileNetV2` transfer-learning classifier (`224x224` RGB normalization, train/validation split) and saves:
+This trains a 4-class PyTorch `MobileNetV2` transfer-learning classifier (`224×224` RGB normalization, train/validation split), computes validation accuracy, per-class precision/recall/F1, and confusion matrix, and saves:
 - `backend/ml/models/cardamom_grade_cnn.pt`
 - `backend/ml/models/cardamom_grade_metadata.json`
 
@@ -50,7 +54,7 @@ You may also place an optional CSV file at:
 ### Required CSV Columns (if using an external CSV)
 | Column | Type | Description |
 | :--- | :--- | :--- |
-| `grade` | string | Cardamom grade (`Grade A`, `Grade B`, `Grade C`, `AGEB`, `AGB`, `AGS`, etc.) |
+| `grade` | string | Cardamom grade (`Premium`, `Standard`, `Substandard`, `Defects`) |
 | `moisture` | float | Moisture percentage (`0` - `100`) |
 | `quantity` | float | Lot weight in `kg` (`> 0`) |
 | `location` | string | Market / growing region (e.g., `Kumily, Idukki`) |

@@ -19,9 +19,10 @@ import {
 } from "./api";
 
 const GRADE_OPTIONS = [
-  "Grade A",
-  "Grade B",
-  "Grade C",
+  "Premium",
+  "Standard",
+  "Substandard",
+  "Defects",
   "Unspecified",
 ];
 
@@ -172,7 +173,7 @@ export default function PricePrediction() {
   const [form, setForm] = useState({
     moisture: "11.5",
     quantity: "120",
-    grade: "Grade A",
+    grade: "Premium",
     location: "Kumily, Idukki",
     expected_price_per_kg: "2500",
     harvest_month: String(new Date().getMonth() + 1),

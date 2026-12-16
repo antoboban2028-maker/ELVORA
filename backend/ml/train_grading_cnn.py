@@ -1,8 +1,11 @@
 """Training script for ELVORA Cardamom Image Grading (PyTorch MobileNetV2 Transfer Learning)."""
 
 import argparse
+import hashlib
 import json
 import sys
+import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -46,6 +49,41 @@ def build_mobilenet_v2(num_classes: int = 4, use_pretrained: bool = True):
     return model, pretrained_used
 
 
+def _verify_split_integrity(
+    train_paths: list[str],
+    val_paths: list[str],
+    train_labels: list[int],
+    val_labels: list[int],
+    class_labels: list[str],
+    fail_on_duplicate_leakage: bool = False,
+) -> dict:
+    """Verify stratified class counts and check for SHA-256 duplicate leakage between splits."""
+    train_hashes = {hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in train_paths}
+    val_hashes = {hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in val_paths}
+    overlap = train_hashes & val_hashes
+    if fail_on_duplicate_leakage and overlap:
+        raise ValueError(
+            f"Detected {len(overlap)} duplicate image hash(es) leaking between train and validation splits."
+        )
+
+    train_counts = Counter(train_labels)
+    val_counts = Counter(val_labels)
+    return {
+        "stratified": True,
+        "random_state": 42,
+        "val_ratio": 0.2,
+        "duplicate_leakage_count": len(overlap),
+        "train_class_counts": {
+            cls_name: int(train_counts.get(idx, 0))
+            for idx, cls_name in enumerate(class_labels)
+        },
+        "val_class_counts": {
+            cls_name: int(val_counts.get(idx, 0))
+            for idx, cls_name in enumerate(class_labels)
+        },
+    }
+
+
 def train_grading_model(
     dataset_dir: Path | None = None,
     models_dir: Path | None = None,
@@ -54,6 +92,7 @@ def train_grading_model(
     learning_rate: float = 1e-3,
     min_per_class: int = DEFAULT_MIN_IMAGES_PER_CLASS,
     use_pretrained: bool = True,
+    fail_on_duplicate_leakage: bool = False,
 ):
     import torch
     import torch.nn as nn
@@ -85,6 +124,15 @@ def train_grading_model(
         test_size=0.2,
         random_state=42,
         stratify=labels,
+    )
+    class_labels = [GRADE_DISPLAY_MAP[c] for c in GRADE_CLASSES]
+    split_verification = _verify_split_integrity(
+        train_paths,
+        val_paths,
+        train_labels,
+        val_labels,
+        class_labels,
+        fail_on_duplicate_leakage=fail_on_duplicate_leakage,
     )
 
     class CardamomImageDataset(Dataset):
@@ -124,6 +172,9 @@ def train_grading_model(
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    cuda_available = torch.cuda.is_available()
+    cuda_device_name = torch.cuda.get_device_name(0) if cuda_available else None
+
     model, pretrained_used = build_mobilenet_v2(
         num_classes=len(GRADE_CLASSES), use_pretrained=use_pretrained
     )
@@ -135,11 +186,19 @@ def train_grading_model(
     best_val_acc = -1.0
     best_state = None
     best_val_loss = 0.0
+    best_train_acc = 0.0
+    best_train_loss = 0.0
+    best_epoch = 0
     best_val_preds = []
     best_val_targets = []
+    epoch_history = []
 
-    for _epoch in range(epochs):
+    train_start = time.perf_counter()
+    for epoch_idx in range(1, epochs + 1):
         model.train()
+        train_correct = 0
+        train_total = 0
+        train_loss_sum = 0.0
         for inputs, targets in train_loader:
             inputs, targets = inputs.to(device), targets.to(device)
             optimizer.zero_grad()
@@ -147,6 +206,14 @@ def train_grading_model(
             loss = criterion(outputs, targets)
             loss.backward()
             optimizer.step()
+
+            train_loss_sum += float(loss.item()) * inputs.size(0)
+            train_preds = outputs.argmax(dim=1)
+            train_correct += int((train_preds == targets).sum().item())
+            train_total += int(targets.size(0))
+
+        epoch_train_acc = train_correct / max(1, train_total)
+        epoch_train_loss = train_loss_sum / max(1, train_total)
 
         model.eval()
         correct = 0
@@ -168,18 +235,35 @@ def train_grading_model(
 
         val_acc = correct / max(1, total)
         epoch_val_loss = val_loss_sum / max(1, total)
+        epoch_history.append({
+            "epoch": epoch_idx,
+            "train_loss": round(epoch_train_loss, 4),
+            "train_accuracy": round(epoch_train_acc, 4),
+            "val_loss": round(epoch_val_loss, 4),
+            "val_accuracy": round(val_acc, 4),
+        })
+        print(
+            f"Epoch {epoch_idx}/{epochs} [{device}] | "
+            f"train_loss={epoch_train_loss:.4f} train_acc={epoch_train_acc:.4f} | "
+            f"val_loss={epoch_val_loss:.4f} val_acc={val_acc:.4f}",
+            flush=True,
+        )
         if val_acc >= best_val_acc:
             best_val_acc = val_acc
             best_val_loss = epoch_val_loss
+            best_train_acc = epoch_train_acc
+            best_train_loss = epoch_train_loss
+            best_epoch = epoch_idx
             best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
             best_val_preds = epoch_preds
             best_val_targets = epoch_targets
+
+    training_time_seconds = round(time.perf_counter() - train_start, 2)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     model_path = out_dir / "cardamom_grade_cnn.pt"
     metadata_path = out_dir / "cardamom_grade_metadata.json"
 
-    class_labels = [GRADE_DISPLAY_MAP[c] for c in GRADE_CLASSES]
     label_indices = list(range(len(class_labels)))
 
     cm = confusion_matrix(
@@ -218,17 +302,27 @@ def train_grading_model(
         "model_name": "ELVORA 4-Class Cardamom CNN Classifier (MobileNetV2 Transfer Learning)",
         "architecture": "mobilenet_v2",
         "pretrained_backbone": pretrained_used,
+        "device": str(device),
+        "cuda_available": cuda_available,
+        "cuda_device_name": cuda_device_name,
+        "torch_version": torch.__version__,
         "classes": class_labels,
         "input_size": 224,
         "trained_at": datetime.now(timezone.utc).isoformat(),
+        "training_time_seconds": training_time_seconds,
         "dataset_dir": str(ds_dir),
         "class_counts": inspection["class_counts"],
         "total_images": inspection["total_images"],
         "train_size": len(train_paths),
         "val_size": len(val_paths),
+        "split_verification": split_verification,
         "epochs": epochs,
+        "best_epoch": best_epoch,
+        "train_accuracy": round(best_train_acc, 4),
+        "train_loss": round(best_train_loss, 4),
         "val_accuracy": round(best_val_acc, 4),
         "val_loss": round(best_val_loss, 4),
+        "epoch_history": epoch_history,
         "per_class_metrics": per_class_metrics,
         "confusion_matrix": cm,
     }
@@ -249,6 +343,7 @@ if __name__ == "__main__":
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--min-per-class", type=int, default=DEFAULT_MIN_IMAGES_PER_CLASS)
     parser.add_argument("--no-pretrained", action="store_true")
+    parser.add_argument("--strict-split", action="store_true", help="Abort if any duplicate image hashes overlap between train and val splits")
     args = parser.parse_args()
 
     try:
@@ -259,6 +354,7 @@ if __name__ == "__main__":
             batch_size=args.batch_size,
             min_per_class=args.min_per_class,
             use_pretrained=not args.no_pretrained,
+            fail_on_duplicate_leakage=args.strict_split,
         )
         print("Training completed successfully:")
         print(json.dumps(result["metadata"], indent=2))

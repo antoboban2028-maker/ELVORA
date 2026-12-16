@@ -1,5 +1,6 @@
 import io
 import tempfile
+import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,12 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from accounts.models import Profile
+from ml.download_cardamom_dataset import (
+    analyze_image_dataset,
+    parse_hf_cardamom_filename,
+    remove_exact_duplicates,
+)
+from ml.import_roboflow_dataset import convert_roboflow_export
 from ml.prepare_datasets import normalize_grade_label
 from ml.train_grading_cnn import train_grading_model
 from ml.train_price_model import train_price_model
@@ -621,4 +628,147 @@ class LotsAuctionAndAITests(APITestCase):
         self.assertEqual(close_res.data["lot"]["winning_bid"], "2650.00")
         self.assertEqual(
             close_res.data["lot"]["payment_status_display"], "Pending Payment"
+        )
+
+    def test_roboflow_yolo_export_conversion(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            export_dir = tmp_path / "rf_export"
+            (export_dir / "train" / "images").mkdir(parents=True)
+            (export_dir / "train" / "labels").mkdir(parents=True)
+            dest_dir = tmp_path / "converted"
+
+            (export_dir / "data.yaml").write_text(
+                "names: ['Defective', 'Premium', 'Standard', 'Substandard']\nnc: 4\n",
+                encoding="utf-8",
+            )
+            Image.new("RGB", (200, 200), color=(40, 140, 60)).save(
+                export_dir / "train" / "images" / "sample1.jpg", format="JPEG"
+            )
+            (export_dir / "train" / "labels" / "sample1.txt").write_text(
+                "0 0.25 0.25 0.30 0.30\n"
+                "1 0.75 0.25 0.30 0.30\n"
+                "2 0.25 0.75 0.30 0.30\n"
+                "3 0.75 0.75 0.30 0.30\n",
+                encoding="utf-8",
+            )
+
+            zip_path = tmp_path / "export.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                for p in export_dir.rglob("*"):
+                    if p.is_file():
+                        zf.write(p, p.relative_to(export_dir))
+
+            result = convert_roboflow_export(zip_path, dest_dir=dest_dir)
+            self.assertEqual(result["format"], "yolo_object_detection_cropped")
+            self.assertEqual(
+                result["counts"],
+                {"Premium": 1, "Standard": 1, "Substandard": 1, "Defects": 1},
+            )
+
+    def test_hf_filename_mapping_and_dataset_analysis(self):
+        self.assertEqual(
+            parse_hf_cardamom_filename("premium (1).jpg"),
+            ("Premium", "cardamomqv_premium_001.jpg"),
+        )
+        self.assertEqual(
+            parse_hf_cardamom_filename("standard (42).jpg"),
+            ("Standard", "cardamomqv_standard_042.jpg"),
+        )
+        self.assertEqual(
+            parse_hf_cardamom_filename("substandard (100).jpg"),
+            ("Substandard", "cardamomqv_substandard_100.jpg"),
+        )
+        self.assertEqual(
+            parse_hf_cardamom_filename("defect (7).jpg"),
+            ("Defects", "cardamomqv_defects_007.jpg"),
+        )
+        self.assertIsNone(parse_hf_cardamom_filename("README.md"))
+        self.assertIsNone(parse_hf_cardamom_filename("resized"))
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ds_dir = Path(tmp_dir)
+            for cls_idx, cls_name in enumerate(("Premium", "Standard", "Substandard", "Defects")):
+                cls_dir = ds_dir / cls_name
+                cls_dir.mkdir(parents=True)
+                for idx in range(2):
+                    img = Image.new("RGB", (64, 64), color=(10 + cls_idx * 20, 100 + idx * 30, 40))
+                    img.save(cls_dir / f"sample_{idx}.jpg", format="JPEG")
+
+            # Add one cross-class duplicate and one within-class duplicate
+            dup_cross = Image.new("RGB", (64, 64), color=(200, 50, 50))
+            dup_cross.save(ds_dir / "Standard" / "dup_cross.jpg", format="JPEG")
+            dup_cross.save(ds_dir / "Substandard" / "dup_cross.jpg", format="JPEG")
+
+            dup_within = Image.new("RGB", (64, 64), color=(50, 50, 200))
+            dup_within.save(ds_dir / "Premium" / "dup_a.jpg", format="JPEG")
+            dup_within.save(ds_dir / "Premium" / "dup_b.jpg", format="JPEG")
+
+            analysis = analyze_image_dataset(ds_dir, min_per_class=2)
+            self.assertTrue(analysis["ready_for_training"])
+            self.assertEqual(analysis["total_images"], 12)
+            self.assertEqual(analysis["resolutions"], {"64x64": 12})
+            self.assertEqual(analysis["color_modes"], {"RGB": 12})
+            self.assertEqual(analysis["duplicate_groups_cross_class"], 1)
+            self.assertEqual(analysis["duplicate_groups_within_class"], 1)
+
+            dedup_res = remove_exact_duplicates(ds_dir)
+            self.assertEqual(dedup_res["removed_cross_class_count"], 2)
+            self.assertEqual(dedup_res["removed_within_class_count"], 1)
+
+            clean_analysis = analyze_image_dataset(ds_dir, min_per_class=2)
+            self.assertEqual(clean_analysis["total_images"], 9)
+            self.assertEqual(clean_analysis["duplicate_groups_cross_class"], 0)
+            self.assertEqual(clean_analysis["duplicate_groups_within_class"], 0)
+
+    def test_trained_ai_grade_endpoint_integration(self):
+        from ml.prepare_datasets import MODELS_DIR
+
+        model_path = MODELS_DIR / "cardamom_grade_cnn.pt"
+        if not model_path.is_file():
+            self.skipTest("Trained cardamom_grade_cnn.pt model not present.")
+
+        # 1. Unauthenticated request must return 401
+        unauth_res = self.client.get("/api/lots/ai/grade/")
+        self.assertEqual(unauth_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        buf = io.BytesIO()
+        Image.new("RGB", (224, 224), color=(50, 145, 65)).save(buf, format="JPEG")
+        buf.seek(0)
+        unauth_post = self.client.post(
+            "/api/lots/ai/grade/",
+            {"image": SimpleUploadedFile("unauth.jpg", buf.read(), content_type="image/jpeg")},
+            format="multipart",
+        )
+        self.assertEqual(unauth_post.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # 2. Authenticated invalid / missing upload returns 400
+        self.client.force_authenticate(user=self.farmer)
+        missing_res = self.client.post("/api/lots/ai/grade/", {}, format="multipart")
+        self.assertEqual(missing_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_file = SimpleUploadedFile("bad.txt", b"not an image", content_type="text/plain")
+        invalid_res = self.client.post(
+            "/api/lots/ai/grade/", {"image": bad_file}, format="multipart"
+        )
+        self.assertEqual(invalid_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Authenticated valid image returns 200 with predicted_grade, confidence, and 4 class_probabilities
+        buf.seek(0)
+        valid_res = self.client.post(
+            "/api/lots/ai/grade/",
+            {"image": SimpleUploadedFile("fresh_pod.jpg", buf.read(), content_type="image/jpeg")},
+            format="multipart",
+        )
+        self.assertEqual(valid_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(valid_res.data["model_trained"])
+        self.assertIn(
+            valid_res.data["predicted_grade"],
+            ["Premium", "Standard", "Substandard", "Defects"],
+        )
+        self.assertGreater(valid_res.data["confidence"], 0)
+        self.assertLessEqual(valid_res.data["confidence"], 100)
+        self.assertEqual(
+            set(valid_res.data["class_probabilities"].keys()),
+            {"Premium", "Standard", "Substandard", "Defects"},
         )

@@ -42,6 +42,13 @@ This trains a 4-class PyTorch `MobileNetV2` transfer-learning classifier (`224×
 - `backend/ml/models/cardamom_grade_cnn.pt`
 - `backend/ml/models/cardamom_grade_metadata.json`
 
+### Dataset Source & Attribution
+- **Primary Downloaded Dataset:** [`nizzad/CardamomQV-880`](https://huggingface.co/datasets/nizzad/CardamomQV-880) on Hugging Face (auto-downloaded and verified via `backend/ml/download_cardamom_dataset.py`).
+- **Research Paper Citation:**
+  > Ahamed Ahnaf, Mohamed Rafeek, A. R. M. Nizzad, and Nazaar Fathima Mafaza, *"Computer Vision Technique for Quality Grading of Cardamom Spice"*, 2025 International Research Conference on Smart Computing and Systems Engineering (SCSE), DOI: [10.1109/SCSE65633.2025.11031046](https://doi.org/10.1109/SCSE65633.2025.11031046).
+- **Roboflow Alternative:** [`kunjuzs-workspace/cardamom-grader`](https://universe.roboflow.com/kunjuzs-workspace/cardamom-grader) is also supported via `backend/ml/import_roboflow_dataset.py` (using `--zip` or `ROBOFLOW_API_KEY`).
+- **Preparation Notes:** Of the 880 downloaded `1440×1080` RGB images (220 per class), 3 exact SHA-256 duplicates were removed (`Standard/cardamomqv_standard_130.jpg`, `Substandard/cardamomqv_substandard_015.jpg`, and `Standard/cardamomqv_standard_110.jpg`), leaving 877 unique images (`Premium: 220`, `Standard: 218`, `Substandard: 219`, `Defects: 220`) excluded from Git via `.gitignore`. Note that `CardamomQV-880` captures single pods on uniform studio cloth with occasional adjacent-grade label overlap.
+
 ---
 
 ## 2. Historical Cardamom Price Dataset (Random Forest Regressor)

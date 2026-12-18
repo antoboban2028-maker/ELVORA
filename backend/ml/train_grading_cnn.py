@@ -15,6 +15,7 @@ ML_DIR = Path(__file__).resolve().parent
 if str(ML_DIR) not in sys.path:
     sys.path.insert(0, str(ML_DIR))
 
+from ood import fit_and_save_ood_reference  # noqa: E402
 from prepare_datasets import (  # noqa: E402
     DEFAULT_MIN_IMAGES_PER_CLASS,
     GRADE_CLASSES,
@@ -298,6 +299,19 @@ def train_grading_model(
         model_path,
     )
 
+    if best_state:
+        model.load_state_dict(best_state)
+    ood_summary = fit_and_save_ood_reference(
+        model=model.cpu(),
+        train_paths=train_paths,
+        train_labels=train_labels,
+        classes=class_labels,
+        input_size=224,
+        out_path=out_dir / "cardamom_grade_ood.npz",
+        val_paths=val_paths,
+        val_labels=val_labels,
+    )
+
     metadata = {
         "model_name": "ELVORA 4-Class Cardamom CNN Classifier (MobileNetV2 Transfer Learning)",
         "architecture": "mobilenet_v2",
@@ -325,6 +339,7 @@ def train_grading_model(
         "epoch_history": epoch_history,
         "per_class_metrics": per_class_metrics,
         "confusion_matrix": cm,
+        "ood_reference": ood_summary,
     }
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
@@ -333,6 +348,54 @@ def train_grading_model(
         "metadata_path": str(metadata_path),
         "metadata": metadata,
     }
+
+
+def build_ood_for_existing_model(
+    dataset_dir: Path | None = None,
+    models_dir: Path | None = None,
+) -> dict:
+    """Generate OOD reference stats from the existing frozen MobileNetV2 checkpoint without retraining."""
+    import torch
+    from sklearn.model_selection import train_test_split
+
+    ds_dir = Path(dataset_dir) if dataset_dir else IMAGE_DATASET_DIR
+    out_dir = Path(models_dir) if models_dir else MODELS_DIR
+    model_path = out_dir / "cardamom_grade_cnn.pt"
+    if not model_path.is_file():
+        raise FileNotFoundError(f"Trained model not found at {model_path}")
+
+    inspection = inspect_image_dataset(ds_dir, min_per_class=DEFAULT_MIN_IMAGES_PER_CLASS)
+    if not inspection["ready"]:
+        raise ValueError(f"Dataset not ready at {ds_dir}: {inspection['class_counts']}")
+
+    samples = inspection["samples"]
+    paths = [s[0] for s in samples]
+    labels = [s[1] for s in samples]
+    train_paths, val_paths, train_labels, val_labels = train_test_split(
+        paths,
+        labels,
+        test_size=0.2,
+        random_state=42,
+        stratify=labels,
+    )
+
+    checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
+    classes = checkpoint.get("classes") or [GRADE_DISPLAY_MAP[c] for c in GRADE_CLASSES]
+    input_size = int(checkpoint.get("input_size", 224))
+    model, _ = build_mobilenet_v2(num_classes=len(classes), use_pretrained=False)
+    model.load_state_dict(checkpoint["state_dict"])
+    model.eval()
+
+    return fit_and_save_ood_reference(
+        model=model,
+        train_paths=train_paths,
+        train_labels=train_labels,
+        classes=classes,
+        input_size=input_size,
+        out_path=out_dir / "cardamom_grade_ood.npz",
+        val_paths=val_paths,
+        val_labels=val_labels,
+    )
 
 
 if __name__ == "__main__":
@@ -344,20 +407,29 @@ if __name__ == "__main__":
     parser.add_argument("--min-per-class", type=int, default=DEFAULT_MIN_IMAGES_PER_CLASS)
     parser.add_argument("--no-pretrained", action="store_true")
     parser.add_argument("--strict-split", action="store_true", help="Abort if any duplicate image hashes overlap between train and val splits")
+    parser.add_argument("--build-ood-only", action="store_true", help="Generate OOD reference stats from the existing checkpoint without retraining")
     args = parser.parse_args()
 
     try:
-        result = train_grading_model(
-            dataset_dir=Path(args.dataset_dir) if args.dataset_dir else None,
-            models_dir=Path(args.models_dir) if args.models_dir else None,
-            epochs=args.epochs,
-            batch_size=args.batch_size,
-            min_per_class=args.min_per_class,
-            use_pretrained=not args.no_pretrained,
-            fail_on_duplicate_leakage=args.strict_split,
-        )
-        print("Training completed successfully:")
-        print(json.dumps(result["metadata"], indent=2))
-    except ValueError as exc:
+        if args.build_ood_only:
+            ood_out = build_ood_for_existing_model(
+                dataset_dir=Path(args.dataset_dir) if args.dataset_dir else None,
+                models_dir=Path(args.models_dir) if args.models_dir else None,
+            )
+            print("OOD reference statistics generated without modifying model weights:")
+            print(json.dumps(ood_out, indent=2))
+        else:
+            result = train_grading_model(
+                dataset_dir=Path(args.dataset_dir) if args.dataset_dir else None,
+                models_dir=Path(args.models_dir) if args.models_dir else None,
+                epochs=args.epochs,
+                batch_size=args.batch_size,
+                min_per_class=args.min_per_class,
+                use_pretrained=not args.no_pretrained,
+                fail_on_duplicate_leakage=args.strict_split,
+            )
+            print("Training completed successfully:")
+            print(json.dumps(result["metadata"], indent=2))
+    except (ValueError, FileNotFoundError) as exc:
         print(f"Training aborted: {exc}", file=sys.stderr)
         sys.exit(1)

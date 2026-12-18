@@ -2,8 +2,14 @@
 
 import json
 from pathlib import Path
-from PIL import Image, UnidentifiedImageError
 
+from .ood import (
+    SUPPORTED_INPUT_SCOPE,
+    evaluate_ood,
+    extract_mobilenet_features,
+    load_ood_bundle,
+    validate_and_prepare_image,
+)
 from .prepare_datasets import (
     DEFAULT_MIN_IMAGES_PER_CLASS,
     DEFAULT_MIN_PRICE_RECORDS,
@@ -23,6 +29,7 @@ class ModelNotTrainedError(RuntimeError):
 
 
 _GRADING_CACHE = {"path": None, "mtime": None, "model": None, "classes": None, "input_size": 224}
+_OOD_CACHE = {"path": None, "mtime": None, "bundle": None}
 _PRICE_CACHE = {"path": None, "mtime": None, "bundle": None}
 
 
@@ -58,6 +65,7 @@ def get_grading_model_status(
 
     metadata = _read_metadata(meta_path)
     model_trained = model_path.exists() and model_path.is_file()
+    ood_enabled = (m_dir / "cardamom_grade_ood.npz").is_file()
 
     supported_classes = [GRADE_DISPLAY_MAP[c] for c in GRADE_CLASSES]
 
@@ -65,6 +73,8 @@ def get_grading_model_status(
         "model_trained": model_trained,
         "status": "trained" if model_trained else "untrained",
         "supported_classes": supported_classes,
+        "ood_detection_enabled": ood_enabled,
+        "supported_input_scope": SUPPORTED_INPUT_SCOPE,
         "model_path": str(model_path),
         "model_info": metadata if model_trained else None,
         "dataset_status": dataset_status,
@@ -123,50 +133,75 @@ def _load_grading_model(models_dir: Path | None = None):
     return model, classes, input_size
 
 
+def _load_ood_reference(models_dir: Path | None = None):
+    m_dir = Path(models_dir) if models_dir else MODELS_DIR
+    ood_path = m_dir / "cardamom_grade_ood.npz"
+    if not ood_path.is_file():
+        return None
+    mtime = ood_path.stat().st_mtime
+    if (
+        _OOD_CACHE["bundle"] is not None
+        and _OOD_CACHE["path"] == str(ood_path)
+        and _OOD_CACHE["mtime"] == mtime
+    ):
+        return _OOD_CACHE["bundle"]
+
+    bundle = load_ood_bundle(ood_path)
+    _OOD_CACHE.update({
+        "path": str(ood_path),
+        "mtime": mtime,
+        "bundle": bundle,
+    })
+    return bundle
+
+
 def predict_cardamom_grade(image_file, models_dir: Path | None = None):
-    import torch
     from torchvision import transforms
 
-    try:
-        img = Image.open(image_file)
-        orig_width, orig_height = img.size
-        rgb = img.convert("RGB")
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise ValueError(
-            "Invalid or corrupted image file. Please upload a valid JPG, PNG, or WEBP image."
-        ) from exc
-
+    rgb, image_meta = validate_and_prepare_image(image_file)
     model, classes, input_size = _load_grading_model(models_dir=models_dir)
+    ood_bundle = _load_ood_reference(models_dir=models_dir)
 
     preprocess = transforms.Compose([
         transforms.Resize((input_size, input_size)),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ])
-    tensor = preprocess(rgb).unsqueeze(0)
+    feats, _, probs_arr = extract_mobilenet_features(model, preprocess, [rgb])
+    probs = probs_arr[0].tolist()
 
-    with torch.no_grad():
-        logits = model(tensor)
-        probs = torch.softmax(logits, dim=1)[0].tolist()
+    ood_result = evaluate_ood(feats[0], probs_arr[0], ood_bundle)
+    supported = ood_result["supported"]
 
     best_idx = max(range(len(probs)), key=lambda i: probs[i])
-    predicted_grade = classes[best_idx]
-    confidence_pct = round(probs[best_idx] * 100.0, 2)
-
-    class_probabilities = {
-        cls_name: round(prob * 100.0, 2)
-        for cls_name, prob in zip(classes, probs)
-    }
+    predicted_grade = classes[best_idx] if supported else None
+    confidence_pct = round(probs[best_idx] * 100.0, 2) if supported else None
+    class_probabilities = (
+        {cls_name: round(prob * 100.0, 2) for cls_name, prob in zip(classes, probs)}
+        if supported
+        else None
+    )
 
     m_dir = Path(models_dir) if models_dir else MODELS_DIR
     metadata = _read_metadata(m_dir / "cardamom_grade_metadata.json")
 
     return {
         "model_trained": True,
+        "supported": supported,
+        "is_out_of_distribution": ood_result["is_out_of_distribution"],
+        "prediction_reliable": supported,
+        "warning": ood_result["warning"],
+        "ood_reasons": ood_result["ood_reasons"],
+        "supported_input_scope": SUPPORTED_INPUT_SCOPE,
+        "ood_metrics": ood_result["ood_metrics"],
         "predicted_grade": predicted_grade,
         "confidence": confidence_pct,
         "class_probabilities": class_probabilities,
-        "image_dimensions": {"width": orig_width, "height": orig_height},
+        "image_dimensions": {
+            "width": image_meta["width"],
+            "height": image_meta["height"],
+        },
+        "exif_orientation": image_meta["exif_orientation"],
         "model_info": metadata,
     }
 

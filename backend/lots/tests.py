@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
-from PIL import Image
+from PIL import Image, ImageDraw, ImageEnhance
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -292,7 +292,9 @@ class LotsAuctionAndAITests(APITestCase):
                 cls_path.mkdir(parents=True, exist_ok=True)
                 for idx in range(5):
                     img_path = cls_path / f"sample_{idx}.png"
-                    Image.new("RGB", (64, 64), color=rgb).save(img_path, format="PNG")
+                    im = Image.new("RGB", (64, 64), color=(225, 225, 225))
+                    ImageDraw.Draw(im).ellipse((18, 22, 46, 42), fill=rgb)
+                    im.save(img_path, format="PNG")
 
             # Train real 4-class PyTorch MobileNetV2 classifier in temp directory
             cnn_out = train_grading_model(
@@ -347,7 +349,9 @@ class LotsAuctionAndAITests(APITestCase):
 
                 # CNN Grade inference across 4 classes
                 buf = io.BytesIO()
-                Image.new("RGB", (64, 64), color=(35, 165, 55)).save(buf, format="PNG")
+                test_im = Image.new("RGB", (64, 64), color=(225, 225, 225))
+                ImageDraw.Draw(test_im).ellipse((18, 22, 46, 42), fill=(35, 165, 55))
+                test_im.save(buf, format="PNG")
                 buf.seek(0)
                 upload = SimpleUploadedFile(
                     "test_pod.png", buf.read(), content_type="image/png"
@@ -722,53 +726,211 @@ class LotsAuctionAndAITests(APITestCase):
             self.assertEqual(clean_analysis["duplicate_groups_within_class"], 0)
 
     def test_trained_ai_grade_endpoint_integration(self):
-        from ml.prepare_datasets import MODELS_DIR
+        from ml.prepare_datasets import IMAGE_DATASET_DIR, MODELS_DIR
 
         model_path = MODELS_DIR / "cardamom_grade_cnn.pt"
-        if not model_path.is_file():
-            self.skipTest("Trained cardamom_grade_cnn.pt model not present.")
+        ood_path = MODELS_DIR / "cardamom_grade_ood.npz"
+        if not model_path.is_file() or not ood_path.is_file():
+            self.skipTest("Trained cardamom_grade_cnn.pt / cardamom_grade_ood.npz not present.")
 
-        # 1. Unauthenticated request must return 401
+        def _to_upload(im: Image.Image, name: str, fmt: str = "JPEG", exif=None) -> SimpleUploadedFile:
+            b = io.BytesIO()
+            save_kwargs = {"format": fmt}
+            if exif is not None:
+                save_kwargs["exif"] = exif
+            im.save(b, **save_kwargs)
+            b.seek(0)
+            ctype = "image/png" if fmt == "PNG" else "image/jpeg"
+            return SimpleUploadedFile(name, b.read(), content_type=ctype)
+
+        # 1. Unauthenticated requests must return 401
         unauth_res = self.client.get("/api/lots/ai/grade/")
         self.assertEqual(unauth_res.status_code, status.HTTP_401_UNAUTHORIZED)
 
-        buf = io.BytesIO()
-        Image.new("RGB", (224, 224), color=(50, 145, 65)).save(buf, format="JPEG")
-        buf.seek(0)
+        dummy_ok = Image.new("RGB", (224, 224), color=(225, 225, 225))
+        ImageDraw.Draw(dummy_ok).ellipse((70, 90, 150, 134), fill=(50, 145, 65))
         unauth_post = self.client.post(
             "/api/lots/ai/grade/",
-            {"image": SimpleUploadedFile("unauth.jpg", buf.read(), content_type="image/jpeg")},
+            {"image": _to_upload(dummy_ok, "unauth.jpg")},
             format="multipart",
         )
         self.assertEqual(unauth_post.status_code, status.HTTP_401_UNAUTHORIZED)
 
-        # 2. Authenticated invalid / missing upload returns 400
+        # 2. Authenticated status exposes OOD readiness and supported input scope
         self.client.force_authenticate(user=self.farmer)
+        status_res = self.client.get("/api/lots/ai/grade/")
+        self.assertEqual(status_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(status_res.data["ood_detection_enabled"])
+        self.assertIn("single green cardamom pod", status_res.data["supported_input_scope"].lower())
+
+        # 3. Input validation: missing, non-image, corrupt, tiny, blank, transparent, extreme aspect ratio
         missing_res = self.client.post("/api/lots/ai/grade/", {}, format="multipart")
         self.assertEqual(missing_res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        bad_file = SimpleUploadedFile("bad.txt", b"not an image", content_type="text/plain")
-        invalid_res = self.client.post(
-            "/api/lots/ai/grade/", {"image": bad_file}, format="multipart"
-        )
-        self.assertEqual(invalid_res.status_code, status.HTTP_400_BAD_REQUEST)
+        for fname, payload, ctype in [
+            ("bad.txt", b"not an image", "text/plain"),
+            ("corrupt.jpg", b"\xff\xd8\xff\xe0corruptjpeg", "image/jpeg"),
+        ]:
+            res = self.client.post(
+                "/api/lots/ai/grade/",
+                {"image": SimpleUploadedFile(fname, payload, content_type=ctype)},
+                format="multipart",
+            )
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # 3. Authenticated valid image returns 200 with predicted_grade, confidence, and 4 class_probabilities
-        buf.seek(0)
-        valid_res = self.client.post(
-            "/api/lots/ai/grade/",
-            {"image": SimpleUploadedFile("fresh_pod.jpg", buf.read(), content_type="image/jpeg")},
-            format="multipart",
-        )
-        self.assertEqual(valid_res.status_code, status.HTTP_200_OK)
-        self.assertTrue(valid_res.data["model_trained"])
-        self.assertIn(
-            valid_res.data["predicted_grade"],
-            ["Premium", "Standard", "Substandard", "Defects"],
-        )
-        self.assertGreater(valid_res.data["confidence"], 0)
-        self.assertLessEqual(valid_res.data["confidence"], 100)
+        tiny_img = Image.new("RGB", (32, 32), color=(220, 220, 220))
+        ImageDraw.Draw(tiny_img).ellipse((8, 10, 24, 22), fill=(40, 140, 50))
         self.assertEqual(
-            set(valid_res.data["class_probabilities"].keys()),
-            {"Premium", "Standard", "Substandard", "Defects"},
+            self.client.post(
+                "/api/lots/ai/grade/",
+                {"image": _to_upload(tiny_img, "tiny.jpg")},
+                format="multipart",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
         )
+
+        blank_img = Image.new("RGB", (224, 224), color=(240, 240, 240))
+        self.assertEqual(
+            self.client.post(
+                "/api/lots/ai/grade/",
+                {"image": _to_upload(blank_img, "blank.jpg")},
+                format="multipart",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        transparent_img = Image.new("RGBA", (224, 224), color=(0, 0, 0, 0))
+        ImageDraw.Draw(transparent_img).ellipse((80, 80, 140, 140), fill=(40, 140, 50, 255))
+        self.assertEqual(
+            self.client.post(
+                "/api/lots/ai/grade/",
+                {"image": _to_upload(transparent_img, "transparent.png", fmt="PNG")},
+                format="multipart",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        extreme_img = Image.new("RGB", (400, 60), color=(225, 225, 225))
+        ImageDraw.Draw(extreme_img).ellipse((170, 15, 230, 45), fill=(40, 140, 50))
+        self.assertEqual(
+            self.client.post(
+                "/api/lots/ai/grade/",
+                {"image": _to_upload(extreme_img, "banner.jpg")},
+                format="multipart",
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # 4. Out-of-distribution tests: bulk green, black cardamom, and non-cardamom inputs
+        bulk_img = Image.new("RGB", (400, 400), (125, 85, 65))
+        d_bulk = ImageDraw.Draw(bulk_img)
+        for r in range(6):
+            for c in range(6):
+                x0, y0 = 30 + c * 58, 30 + r * 58
+                d_bulk.ellipse((x0, y0, x0 + 46, y0 + 28), fill=(110 + (r * 7) % 40, 145, 70), outline=(65, 80, 40))
+
+        black_img = Image.new("RGB", (400, 400), (225, 222, 215))
+        d_black = ImageDraw.Draw(black_img)
+        for r in range(7):
+            for c in range(7):
+                x0, y0 = 40 + c * 46, 40 + r * 46
+                d_black.ellipse((x0, y0, x0 + 42, y0 + 32), fill=(62 + (c * 9) % 25, 45 + (r * 5) % 20, 38), outline=(30, 22, 18))
+
+        non_cardamom_img = Image.new("RGB", (320, 320), (30, 60, 160))
+        d_nc = ImageDraw.Draw(non_cardamom_img)
+        for r in range(8):
+            for c in range(8):
+                if (r + c) % 2 == 0:
+                    d_nc.rectangle((c * 40, r * 40, (c + 1) * 40, (r + 1) * 40), fill=(220, 60, 40))
+
+        for label, ood_im in [
+            ("bulk_green.jpg", bulk_img),
+            ("black_cardamom.jpg", black_img),
+            ("non_cardamom.jpg", non_cardamom_img),
+        ]:
+            ood_res = self.client.post(
+                "/api/lots/ai/grade/",
+                {"image": _to_upload(ood_im, label)},
+                format="multipart",
+            )
+            self.assertEqual(ood_res.status_code, status.HTTP_200_OK)
+            self.assertFalse(ood_res.data["supported"], f"{label} should be unsupported")
+            self.assertTrue(ood_res.data["is_out_of_distribution"], f"{label} should be OOD")
+            self.assertFalse(ood_res.data["prediction_reliable"])
+            self.assertIsNone(ood_res.data["predicted_grade"])
+            self.assertIsNone(ood_res.data["confidence"])
+            self.assertIsNone(ood_res.data["class_probabilities"])
+            self.assertTrue(ood_res.data["warning"])
+            self.assertGreater(len(ood_res.data["ood_reasons"]), 0)
+
+        # Also check real local OOD files if present in Downloads/media
+        for real_ood_path in (
+            Path(r"C:\Users\LOQ\Downloads\Green-Cardamom.jpg"),
+            Path(r"C:\Users\LOQ\Downloads\bad.webp"),
+            Path(__file__).resolve().parent.parent / "media" / "lots" / "njn2.jpeg",
+        ):
+            if real_ood_path.is_file():
+                with real_ood_path.open("rb") as fh:
+                    real_ood_res = self.client.post(
+                        "/api/lots/ai/grade/",
+                        {"image": SimpleUploadedFile(real_ood_path.name, fh.read(), content_type="image/jpeg")},
+                        format="multipart",
+                    )
+                self.assertEqual(real_ood_res.status_code, status.HTTP_200_OK)
+                self.assertFalse(real_ood_res.data["supported"])
+                self.assertTrue(real_ood_res.data["is_out_of_distribution"])
+                self.assertIsNone(real_ood_res.data["predicted_grade"])
+
+        # 5. Supported images and valid variations (when local dataset is available)
+        sample_prem = IMAGE_DATASET_DIR / "Premium" / "cardamomqv_premium_055.jpg"
+        if sample_prem.is_file():
+            for sample_path in (
+                sample_prem,
+                IMAGE_DATASET_DIR / "Standard" / "cardamomqv_standard_055.jpg",
+                IMAGE_DATASET_DIR / "Substandard" / "cardamomqv_substandard_055.jpg",
+                IMAGE_DATASET_DIR / "Defects" / "cardamomqv_defects_055.jpg",
+            ):
+                with sample_path.open("rb") as fh:
+                    sup_res = self.client.post(
+                        "/api/lots/ai/grade/",
+                        {"image": SimpleUploadedFile(sample_path.name, fh.read(), content_type="image/jpeg")},
+                        format="multipart",
+                    )
+                self.assertEqual(sup_res.status_code, status.HTTP_200_OK)
+                self.assertTrue(sup_res.data["supported"], f"{sample_path.name} should be supported")
+                self.assertFalse(sup_res.data["is_out_of_distribution"])
+                self.assertIn(
+                    sup_res.data["predicted_grade"],
+                    ["Premium", "Standard", "Substandard", "Defects"],
+                )
+                self.assertGreater(sup_res.data["confidence"], 0)
+                self.assertEqual(
+                    set(sup_res.data["class_probabilities"].keys()),
+                    {"Premium", "Standard", "Substandard", "Defects"},
+                )
+                self.assertIsNone(sup_res.data["warning"])
+
+            # Valid image variations: horizontal flip, +15% brightness, and preserved EXIF orientation
+            with Image.open(sample_prem) as orig_im:
+                raw_rgb = orig_im.convert("RGB")
+                exif_obj = orig_im.getexif()
+                exif_bytes = exif_obj.tobytes() if exif_obj else None
+                for var_name, var_im, var_exif in [
+                    ("flipped.jpg", raw_rgb.transpose(Image.Transpose.FLIP_LEFT_RIGHT), None),
+                    ("bright_15.jpg", ImageEnhance.Brightness(raw_rgb).enhance(1.15), None),
+                    ("exif_tag6.jpg", raw_rgb.copy(), exif_bytes),
+                ]:
+                    var_res = self.client.post(
+                        "/api/lots/ai/grade/",
+                        {"image": _to_upload(var_im, var_name, exif=var_exif)},
+                        format="multipart",
+                    )
+                    self.assertEqual(var_res.status_code, status.HTTP_200_OK)
+                    self.assertTrue(var_res.data["supported"], f"{var_name} should remain supported")
+                    self.assertFalse(var_res.data["is_out_of_distribution"])
+                    self.assertIn(
+                        var_res.data["predicted_grade"],
+                        ["Premium", "Standard", "Substandard", "Defects"],
+                    )
+                if exif_bytes:
+                    self.assertEqual(var_res.data["exif_orientation"], 6)

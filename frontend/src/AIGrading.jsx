@@ -139,6 +139,16 @@ export default function AIGrading() {
       : ["Premium", "Standard", "Substandard", "Defects"];
   const classCounts = modelStatus?.dataset_status?.class_counts || {};
   const modelInfo = result?.model_info || modelStatus?.model_info;
+  const supportedInputScope =
+    result?.supported_input_scope ||
+    modelStatus?.supported_input_scope ||
+    "Supported input: single green cardamom pod photographed against a plain light background. Bulk piles, black cardamom, transparent cutouts, and complex scenes are unsupported.";
+  const isSupportedResult = Boolean(
+    result &&
+      result.supported !== false &&
+      !result.is_out_of_distribution &&
+      result.predicted_grade
+  );
 
   return (
     <div className="min-h-screen bg-[#f5f2e8] text-[#233d2e]">
@@ -180,18 +190,22 @@ export default function AIGrading() {
               <p className="font-bold">
                 {modelInfo?.model_name || "Trained MobileNetV2 Classifier Ready"}
               </p>
-              <p className="mt-1 text-xs leading-relaxed">
-                Validation Accuracy:{" "}
-                <span className="font-bold">
-                  {modelInfo?.val_accuracy !== undefined
-                    ? `${(modelInfo.val_accuracy * 100).toFixed(1)}%`
-                    : "N/A"}
-                </span>{" "}
-                • Trained on {modelInfo?.total_images ?? "?"} images (Train:{" "}
-                {modelInfo?.train_size ?? "?"}, Val: {modelInfo?.val_size ?? "?"})
-              </p>
+                <p className="mt-1 text-xs leading-relaxed">
+                  Validation Accuracy:{" "}
+                  <span className="font-bold">
+                    {modelInfo?.val_accuracy !== undefined
+                      ? `${(modelInfo.val_accuracy * 100).toFixed(1)}%`
+                      : "N/A"}
+                  </span>{" "}
+                  • Trained on {modelInfo?.total_images ?? "?"} images (Train:{" "}
+                  {modelInfo?.train_size ?? "?"}, Val: {modelInfo?.val_size ?? "?"})
+                  {modelStatus?.ood_detection_enabled ? " • OOD Guard Active" : ""}
+                </p>
+                <p className="mt-1.5 text-xs text-green-800/90">
+                  {supportedInputScope}
+                </p>
+              </div>
             </div>
-          </div>
         ) : (
           <div className="mb-6 rounded-2xl border border-[#dfbd70] bg-[#fff9eb] p-5 text-sm text-[#6b4f18]">
             <div className="flex items-start gap-3">
@@ -330,11 +344,86 @@ export default function AIGrading() {
                 <ScanLine size={40} className="mb-3 text-[#315d3d]/40" />
                 <p className="text-sm font-medium">
                   {isTrained
-                    ? "Upload a cardamom image and click Classify Cardamom Grade to view the predicted grade and confidence."
+                    ? "Upload a single green cardamom pod image on a plain light background and click Classify Cardamom Grade."
                     : `Once a trained CNN model is available, upload an image here to get ${supportedClasses.join(
                         " / "
                       )} predictions and confidence.`}
                 </p>
+              </div>
+            ) : !isSupportedResult ? (
+              <div className="mt-4 space-y-4">
+                <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-amber-950">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="mt-0.5 shrink-0 text-amber-700" size={22} />
+                    <div className="w-full">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                          Out-of-Distribution / Unsupported Input
+                        </span>
+                        <span className="rounded-full bg-amber-200/80 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                          No Reliable Grade
+                        </span>
+                      </div>
+                      <p className="mt-2 text-sm font-semibold leading-relaxed">
+                        {result.warning ||
+                          "This image is outside the model's supported single green cardamom pod distribution, so a reliable grade cannot be assigned."}
+                      </p>
+
+                      {Array.isArray(result.ood_reasons) && result.ood_reasons.length > 0 && (
+                        <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-amber-900">
+                          {result.ood_reasons.map((reason) => (
+                            <li key={reason}>{reason}</li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {result.ood_metrics?.ood_available && (
+                  <div className="rounded-2xl border border-[#e5dfcf] bg-[#faf8f2] p-4 text-xs text-gray-700">
+                    <p className="font-bold text-[#203d2e]">
+                      OOD Diagnostic Measurements
+                    </p>
+                    <p className="mt-1">
+                      Mahalanobis distance:{" "}
+                      <span className="font-semibold">
+                        {result.ood_metrics.mahalanobis_distance}
+                      </span>{" "}
+                      (limit {result.ood_metrics.mahalanobis_threshold}) • PCA residual:{" "}
+                      <span className="font-semibold">
+                        {result.ood_metrics.pca_residual}
+                      </span>{" "}
+                      (limit {result.ood_metrics.pca_residual_threshold})
+                    </p>
+                    <p className="mt-1 text-gray-500">
+                      OOD detection checks statistical distance from training photos and does not verify botanical identity.
+                    </p>
+                  </div>
+                )}
+
+                {result.image_dimensions && (
+                  <p className="flex items-center gap-2 text-xs text-gray-600">
+                    <CheckCircle2 size={14} className="text-amber-700" />
+                    Processed input image: {result.image_dimensions.width} ×{" "}
+                    {result.image_dimensions.height}px
+                  </p>
+                )}
+
+                {user?.role === "farmer" && (
+                  <div>
+                    <button
+                      type="button"
+                      disabled
+                      className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-gray-300 bg-gray-100 py-2.5 text-sm font-bold text-gray-500 opacity-75"
+                    >
+                      Use Predicted Grade in Add Lot <ArrowRight size={16} />
+                    </button>
+                    <p className="mt-1.5 text-center text-xs text-gray-500">
+                      Disabled because this image is unsupported or out of distribution.
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="mt-4 space-y-5">
@@ -394,6 +483,10 @@ export default function AIGrading() {
                   </p>
                 )}
 
+                <p className="rounded-xl bg-[#faf8f2] p-3 text-xs text-gray-600 border border-[#e5dfcf]">
+                  {supportedInputScope}
+                </p>
+
                 {modelInfo?.per_class_metrics && (
                   <div>
                     <h3 className="mb-2 text-sm font-bold text-[#203d2e]">
@@ -416,12 +509,13 @@ export default function AIGrading() {
                 {user?.role === "farmer" && (
                   <button
                     type="button"
+                    disabled={!isSupportedResult}
                     onClick={() =>
                       navigate("/add-lot", {
                         state: { predictedGrade: result.predicted_grade },
                       })
                     }
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#315d3d] bg-[#e9f0e7] py-2.5 text-sm font-bold text-[#315d3d] hover:bg-[#dce8d9]"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#315d3d] bg-[#e9f0e7] py-2.5 text-sm font-bold text-[#315d3d] hover:bg-[#dce8d9] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Use Predicted Grade in Add Lot <ArrowRight size={16} />
                   </button>

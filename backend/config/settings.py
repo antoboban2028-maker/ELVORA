@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'accounts',
     'lots',
     'dryers',
+    'price_prediction',
 ]
 
 MIDDLEWARE = [

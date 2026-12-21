@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Award,
+  CheckCircle2,
+  Cpu,
+  Database,
+  Droplets,
+  Info,
   LineChart,
   Loader2,
-  AlertTriangle,
-  Database,
-  TrendingUp,
-  Cpu,
+  MapPin,
+  Package,
   RefreshCw,
+  ShieldCheck,
+  TrendingUp,
 } from "lucide-react";
 import Navbar from "./Navbar";
+import AdminPriceRecordsSection from "./AdminPriceRecordsSection";
+import {
+  GradeComparisonChart,
+  HistoricalTrendChart,
+} from "./PriceCharts";
 import {
   apiFetch,
   clearAuthTokens,
@@ -18,200 +30,130 @@ import {
   parseJsonSafe,
 } from "./api";
 
-const GRADE_OPTIONS = [
-  "Premium",
-  "Standard",
-  "Substandard",
-  "Defects",
-  "Unspecified",
-];
+const GRADE_OPTIONS = ["Premium", "Standard", "Substandard", "Defects"];
 
-function ActualVsPredictedChart({ points }) {
-  if (!points || points.length === 0) return null;
-
-  const width = 560;
-  const height = 280;
-  const padLeft = 58;
-  const padRight = 24;
-  const padTop = 20;
-  const padBottom = 42;
-
-  const allValues = points.flatMap((p) => [p.actual_price, p.predicted_price]);
-  const rawMin = Math.min(...allValues);
-  const rawMax = Math.max(...allValues);
-  const span = Math.max(100, rawMax - rawMin);
-  const minVal = Math.max(0, Math.floor((rawMin - span * 0.1) / 50) * 50);
-  const maxVal = Math.ceil((rawMax + span * 0.1) / 50) * 50;
-  const valueRange = Math.max(1, maxVal - minVal);
-
-  const plotW = width - padLeft - padRight;
-  const plotH = height - padTop - padBottom;
-
-  const xScale = (val) => padLeft + ((val - minVal) / valueRange) * plotW;
-  const yScale = (val) => padTop + plotH - ((val - minVal) / valueRange) * plotH;
-
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) =>
-    Math.round(minVal + t * valueRange)
-  );
-
-  return (
-    <div className="overflow-x-auto">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full min-w-[420px] rounded-2xl border border-[#e5dfcf] bg-[#faf8f2]"
-        role="img"
-        aria-label="Actual versus Predicted Cardamom Price Scatter Plot"
-      >
-        {ticks.map((tick) => {
-          const x = xScale(tick);
-          const y = yScale(tick);
-          return (
-            <g key={tick}>
-              <line
-                x1={padLeft}
-                y1={y}
-                x2={width - padRight}
-                y2={y}
-                stroke="#e5dfcf"
-                strokeDasharray="3 3"
-              />
-              <text
-                x={padLeft - 8}
-                y={y + 4}
-                textAnchor="end"
-                fontSize="10"
-                fill="#5c6b5e"
-              >
-                ₹{tick}
-              </text>
-              <text
-                x={x}
-                y={height - padBottom + 16}
-                textAnchor="middle"
-                fontSize="10"
-                fill="#5c6b5e"
-              >
-                ₹{tick}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Ideal y = x diagonal */}
-        <line
-          x1={xScale(minVal)}
-          y1={yScale(minVal)}
-          x2={xScale(maxVal)}
-          y2={yScale(maxVal)}
-          stroke="#a47b32"
-          strokeWidth="2"
-          strokeDasharray="6 4"
-        />
-
-        {/* Actual vs Predicted points */}
-        {points.map((pt, idx) => {
-          const cx = xScale(pt.actual_price);
-          const cy = yScale(pt.predicted_price);
-          return (
-            <g key={`${pt.lot_name}-${idx}`}>
-              <circle
-                cx={cx}
-                cy={cy}
-                r="6"
-                fill="#315d3d"
-                stroke="#ffffff"
-                strokeWidth="2"
-              >
-                <title>
-                  {pt.lot_name}: Actual ₹{pt.actual_price}/kg, Predicted ₹
-                  {pt.predicted_price}/kg
-                </title>
-              </circle>
-            </g>
-          );
-        })}
-
-        <text
-          x={padLeft + plotW / 2}
-          y={height - 6}
-          textAnchor="middle"
-          fontSize="11"
-          fontWeight="bold"
-          fill="#203d2e"
-        >
-          Actual Price (₹/kg)
-        </text>
-        <text
-          x={14}
-          y={padTop + plotH / 2}
-          textAnchor="middle"
-          fontSize="11"
-          fontWeight="bold"
-          fill="#203d2e"
-          transform={`rotate(-90 14 ${padTop + plotH / 2})`}
-        >
-          Predicted Price (₹/kg)
-        </text>
-      </svg>
-      <p className="mt-2 text-xs text-gray-500">
-        Dashed gold line represents ideal prediction (Predicted = Actual). Green dots show held-out test evaluations.
-      </p>
-    </div>
-  );
-}
+const CONFIDENCE_BADGE = {
+  High: "bg-green-100 text-green-800",
+  Moderate: "bg-[#dfbd70] text-[#203d2e]",
+  Low: "bg-amber-100 text-amber-900",
+};
 
 export default function PricePrediction() {
-  const [user, setUser] = useState(null);
-  const [summary, setSummary] = useState(null);
-  const [loadingInitial, setLoadingInitial] = useState(true);
-  const [predicting, setPredicting] = useState(false);
-  const [training, setTraining] = useState(false);
-  const [error, setError] = useState("");
-  const [trainMsg, setTrainMsg] = useState("");
-  const [prediction, setPrediction] = useState(null);
-
-  const [form, setForm] = useState({
-    moisture: "11.5",
-    quantity: "120",
-    grade: "Premium",
-    location: "Kumily, Idukki",
-    expected_price_per_kg: "2500",
-    harvest_month: String(new Date().getMonth() + 1),
-  });
-
   const navigate = useNavigate();
 
-  const loadStatus = useCallback(async () => {
-    try {
-      const [profileRes, histRes] = await Promise.all([
-        apiFetch("/api/accounts/profile/"),
-        apiFetch("/api/lots/ai/predict-price/"),
-      ]);
+  const [user, setUser] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [adminRecords, setAdminRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState(null);
 
-      if (profileRes.status === 401 || histRes.status === 401) {
-        clearAuthTokens();
-        navigate("/login");
-        return;
-      }
+  const [adminTab, setAdminTab] = useState("manage");
+  const [trendGradeFilter, setTrendGradeFilter] = useState("all");
+  const [adminFilters, setAdminFilters] = useState({
+    search: "",
+    grade: "all",
+    location: "all",
+    start_date: "",
+    end_date: "",
+  });
 
-      if (profileRes.ok) {
-        setUser(await profileRes.json());
-      }
+  const [benchmarkQuery, setBenchmarkQuery] = useState({
+    location: "",
+    quantity: "100",
+  });
 
-      const histData = await parseJsonSafe(histRes);
-      if (!histRes.ok) {
-        throw new Error(
-          extractErrorMessage(histData, "Unable to load price model status.")
-        );
-      }
-      setSummary(histData);
-      setError("");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoadingInitial(false);
+  const [form, setForm] = useState({
+    grade: "Premium",
+    quantity_kg: "100",
+    location: "Kumily, Idukki",
+    moisture_pct: "",
+  });
+  const [predicting, setPredicting] = useState(false);
+  const [prediction, setPrediction] = useState(null);
+  const [predictError, setPredictError] = useState("");
+
+  const buildFilterParams = useCallback((f, bQuery) => {
+    const params = new URLSearchParams();
+    if (f.search?.trim()) params.set("search", f.search.trim());
+    if (f.grade && f.grade !== "all") params.set("grade", f.grade);
+    if (f.location && f.location !== "all") params.set("location", f.location);
+    if (f.start_date) params.set("start_date", f.start_date);
+    if (f.end_date) params.set("end_date", f.end_date);
+    if (bQuery?.location?.trim()) {
+      params.set("benchmark_location", bQuery.location.trim());
     }
-  }, [navigate]);
+    if (bQuery?.quantity) {
+      params.set("benchmark_quantity", bQuery.quantity);
+    }
+    return params.toString();
+  }, []);
+
+  const loadData = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const profileRes = await apiFetch("/api/accounts/profile/");
+        if (profileRes.status === 401) {
+          clearAuthTokens();
+          navigate("/login");
+          return;
+        }
+        if (!profileRes.ok) {
+          throw new Error("Unable to load user profile.");
+        }
+        const profile = await profileRes.json();
+        setUser(profile);
+
+        const qs = buildFilterParams(adminFilters, benchmarkQuery);
+        const overviewUrl = qs
+          ? `/api/price-prediction/overview/?${qs}`
+          : "/api/price-prediction/overview/";
+
+        const requests = [apiFetch(overviewUrl)];
+        if (profile.role === "admin") {
+          const recUrl = qs
+            ? `/api/price-prediction/admin/records/?${qs}`
+            : "/api/price-prediction/admin/records/";
+          requests.push(apiFetch(recUrl));
+        }
+
+        const [ovRes, recRes] = await Promise.all(requests);
+        if (ovRes.status === 401 || recRes?.status === 401) {
+          clearAuthTokens();
+          navigate("/login");
+          return;
+        }
+
+        const ovData = await parseJsonSafe(ovRes);
+        if (!ovRes.ok) {
+          throw new Error(
+            extractErrorMessage(ovData, "Unable to load price prediction data.")
+          );
+        }
+        setOverview(ovData);
+
+        if (recRes) {
+          const recData = await parseJsonSafe(recRes);
+          if (!recRes.ok) {
+            throw new Error(
+              extractErrorMessage(recData, "Unable to load historical records.")
+            );
+          }
+          setAdminRecords(Array.isArray(recData) ? recData : []);
+        }
+
+        setError("");
+      } catch (err) {
+        setError(err.message || "Failed to load price prediction dashboard.");
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [adminFilters, benchmarkQuery, buildFilterParams, navigate]
+  );
 
   useEffect(() => {
     if (!localStorage.getItem("access_token")) {
@@ -219,91 +161,591 @@ export default function PricePrediction() {
       return;
     }
     void (async () => {
-      await loadStatus();
+      await loadData(false);
     })();
-  }, [loadStatus, navigate]);
+  }, [loadData, navigate]);
 
   const handlePredict = async (e) => {
     e.preventDefault();
     setPredicting(true);
-    setError("");
+    setPredictError("");
     setPrediction(null);
 
     try {
-      const res = await apiFetch("/api/lots/ai/predict-price/", {
+      const res = await apiFetch("/api/price-prediction/predict/", {
         method: "POST",
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          grade: form.grade,
+          quantity_kg: form.quantity_kg,
+          location: form.location.trim(),
+          moisture_pct:
+            form.moisture_pct === "" ? null : form.moisture_pct,
+        }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) {
         if (data && typeof data.model_trained === "boolean") {
-          setSummary((prev) => ({ ...(prev || {}), ...data }));
+          setOverview((prev) => ({ ...(prev || {}), ...data }));
         }
-        throw new Error(extractErrorMessage(data, "Price prediction failed."));
+        throw new Error(
+          extractErrorMessage(data, "Unable to compute price prediction.")
+        );
       }
       setPrediction(data);
     } catch (err) {
-      setError(err.message);
+      setPredictError(err.message);
     } finally {
       setPredicting(false);
     }
   };
 
-  const handleAdminTrain = async () => {
-    setTraining(true);
-    setError("");
-    setTrainMsg("");
-    try {
-      const res = await apiFetch("/api/lots/ai/train-price/", {
-        method: "POST",
-      });
-      const data = await parseJsonSafe(res);
-      if (!res.ok) {
-        throw new Error(extractErrorMessage(data, "Model training failed."));
-      }
-      setTrainMsg(data.message || "Random Forest model trained successfully.");
-      await loadStatus();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setTraining(false);
-    }
-  };
-
-  if (loadingInitial) {
+  if (loading) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#f5f2e8] text-[#315d3d]">
         <Loader2 className="h-9 w-9 animate-spin" />
-        <p className="font-semibold">Loading Price Prediction Engine...</p>
+        <p className="font-semibold">Loading Cardamom Price Prediction...</p>
       </div>
     );
   }
 
-  const isTrained = Boolean(summary?.model_trained);
-  const modelInfo = prediction?.model_info || summary?.model_info;
+  const role = user?.role || "farmer";
+  const isTrained = Boolean(overview?.model_trained);
+  const modelInfo = prediction?.model_info || overview?.model_info;
+  const dsStatus = overview?.dataset_status;
   const metrics = modelInfo?.metrics;
-  const actualVsPredicted = modelInfo?.actual_vs_predicted || [];
-  const dsStatus = summary?.dataset_status;
+  const gradeSummary = overview?.grade_summary || [];
+  const gradeBenchmarks = overview?.grade_predicted_benchmarks || null;
+  const locationSummary = overview?.location_summary || [];
+  const trendSeries = overview?.trend_series || [];
+  const locationsList = overview?.locations || [];
+  const filteredSummary = overview?.filtered_summary;
+
+  const renderCalculatorAndTrends = () => (
+    <div className="space-y-8">
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Input Form */}
+        <form
+          onSubmit={handlePredict}
+          className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm"
+        >
+          <div className="mb-5 flex items-center gap-2.5">
+            <div className="rounded-xl bg-[#e9f0e7] p-2.5 text-[#315d3d]">
+              <LineChart size={22} />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-[#203d2e]">
+                Estimate Cardamom Market Price
+              </h2>
+              <p className="text-xs text-gray-500">
+                Enter lot grade, weight, market location, and optional moisture content.
+              </p>
+            </div>
+          </div>
+
+          {predictError && (
+            <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm font-medium text-red-700">
+              {predictError}
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-[#203d2e]">
+                <Award size={14} className="text-[#a47b32]" />
+                Cardamom Grade
+              </label>
+              <select
+                value={form.grade}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, grade: e.target.value }))
+                }
+                className="w-full rounded-xl border border-[#d6cfb8] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#315d3d]"
+              >
+                {GRADE_OPTIONS.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-[#203d2e]">
+                <Package size={14} className="text-[#315d3d]" />
+                Quantity (kg)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={form.quantity_kg}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, quantity_kg: e.target.value }))
+                }
+                placeholder="e.g. 150"
+                className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 text-sm outline-none focus:border-[#315d3d]"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-[#203d2e]">
+                <MapPin size={14} className="text-[#315d3d]" />
+                Current Market Location
+              </label>
+              <input
+                type="text"
+                list="elvora-price-locations"
+                required
+                value={form.location}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, location: e.target.value }))
+                }
+                placeholder="e.g. Kumily, Idukki"
+                className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 text-sm outline-none focus:border-[#315d3d]"
+              />
+              <datalist id="elvora-price-locations">
+                {locationsList.map((loc) => (
+                  <option key={loc} value={loc} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-[#203d2e]">
+                <Droplets size={14} className="text-[#315d3d]" />
+                Moisture % (optional)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                max="100"
+                value={form.moisture_pct}
+                onChange={(e) =>
+                  setForm((prev) => ({
+                    ...prev,
+                    moisture_pct: e.target.value,
+                  }))
+                }
+                placeholder="Leave blank if unavailable"
+                className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 text-sm outline-none focus:border-[#315d3d]"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={predicting || !isTrained}
+            className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#315d3d] py-3 text-sm font-bold text-white transition hover:bg-[#244a30] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {predicting ? (
+              <>
+                <Loader2 size={17} className="animate-spin" />
+                Calculating Price Estimate...
+              </>
+            ) : (
+              <>
+                <TrendingUp size={17} />
+                Predict Cardamom Price
+              </>
+            )}
+          </button>
+
+          {!isTrained && (
+            <p className="mt-2.5 text-center text-xs text-amber-800">
+              Disabled until at least {dsStatus?.min_required_records ?? 15} verified historical auction records are available and the model is trained.
+            </p>
+          )}
+        </form>
+
+        {/* Output / Confidence / Explanation */}
+        <div className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+          <h2 className="text-lg font-bold text-[#203d2e]">
+            Prediction Output &amp; Explanation
+          </h2>
+
+          {!prediction ? (
+            <div className="flex h-72 flex-col items-center justify-center text-center text-gray-500">
+              <LineChart size={40} className="mb-3 text-[#315d3d]/40" />
+              <p className="max-w-sm text-sm font-medium">
+                {isTrained
+                  ? "Submit grade, quantity, market location, and optional moisture percentage to view predicted price per kg, estimated lot value, and explanation."
+                  : `No trained regression model yet (${dsStatus?.total_records ?? 0} / ${dsStatus?.min_required_records ?? 15} records). ELVORA refuses to show fabricated predictions.`}
+              </p>
+            </div>
+          ) : (
+            <div className="mt-4 space-y-4">
+              <div className="rounded-2xl bg-[#203d2e] p-5 text-white">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-widest text-[#dfbd70]">
+                    Predicted Market Price
+                  </span>
+                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold">
+                    {modelInfo?.algorithm}
+                  </span>
+                </div>
+
+                <p className="mt-2 text-3xl font-bold">
+                  ₹{Number(prediction.predicted_price_per_kg).toLocaleString("en-IN")} / kg
+                </p>
+
+                {prediction.estimated_range && (
+                  <p className="mt-1 text-xs text-white/80">
+                    Expected price range: ₹{prediction.estimated_range.low} – ₹
+                    {prediction.estimated_range.high} / kg
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/10 px-4 py-3 text-sm">
+                  <span>
+                    Estimated Total Value ({prediction.quantity_kg} kg)
+                  </span>
+                  <span className="text-lg font-bold text-[#dfbd70]">
+                    ₹
+                    {Number(prediction.estimated_total_value).toLocaleString(
+                      "en-IN"
+                    )}
+                  </span>
+                </div>
+              </div>
+
+              {/* Confidence Meter */}
+              {prediction.confidence && (
+                <div className="rounded-2xl border border-[#e5dfcf] bg-[#faf8f2] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#203d2e]">
+                      Prediction Confidence
+                    </span>
+                    <span
+                      className={`rounded-full px-3 py-0.5 text-xs font-bold ${
+                        CONFIDENCE_BADGE[prediction.confidence.label] ||
+                        "bg-gray-100 text-gray-800"
+                      }`}
+                    >
+                      {prediction.confidence.label} ({prediction.confidence.score}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#e5dfcf]">
+                    <div
+                      className="h-full rounded-full bg-[#315d3d]"
+                      style={{
+                        width: `${Math.min(100, prediction.confidence.score)}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2 text-[11px]">
+                    <span className="rounded-lg bg-white px-2.5 py-1 border border-[#e5dfcf]">
+                      {prediction.confidence.location_seen_in_training
+                        ? "Known Location"
+                        : "Unseen Location"}
+                    </span>
+                    <span className="rounded-lg bg-white px-2.5 py-1 border border-[#e5dfcf]">
+                      {prediction.confidence.moisture_provided
+                        ? `Moisture: ${prediction.moisture_pct}%`
+                        : `Moisture Imputed (${prediction.imputed_moisture_pct}%)`}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Explanation & Caveats */}
+              {prediction.explanation && (
+                <div className="rounded-2xl border border-[#e5dfcf] bg-white p-4 text-xs">
+                  <p className="font-bold text-[#203d2e] flex items-center gap-1.5">
+                    <Info size={14} className="text-[#315d3d]" />
+                    Model Explanation
+                  </p>
+                  <p className="mt-1.5 leading-relaxed text-gray-700">
+                    {prediction.explanation.summary}
+                  </p>
+                  {prediction.explanation.factors?.length > 0 && (
+                    <ul className="mt-2.5 list-disc space-y-1 pl-4 text-gray-600">
+                      {prediction.explanation.factors.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {prediction.explanation.caveats?.length > 0 && (
+                    <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-amber-900">
+                      {prediction.explanation.caveats.map((cav) => (
+                        <p key={cav}>{cav}</p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Price Trend Chart & Grade Summary */}
+      <section className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-[#203d2e]">
+              Cardamom Price Trends ({trendSeries.length} aggregated data point(s))
+            </h2>
+            <p className="text-xs text-gray-500">
+              Historical auction price trajectory across grades alongside your predicted lot estimate.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {["all", ...GRADE_OPTIONS].map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => setTrendGradeFilter(g)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-bold capitalize transition ${
+                  trendGradeFilter === g
+                    ? "bg-[#315d3d] text-white"
+                    : "border border-[#e5dfcf] bg-[#faf8f2] text-[#233d2e] hover:bg-[#e9f0e7]"
+                }`}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <HistoricalTrendChart
+          trendSeries={trendSeries}
+          predictedPoint={prediction}
+          activeGradeFilter={trendGradeFilter}
+        />
+      </section>
+    </div>
+  );
+
+  const renderBuyerMarketView = () => (
+    <div className="space-y-8">
+      {/* Buyer Benchmark Market Filter */}
+      <section className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-[#203d2e]">
+              Predicted Market Prices by Grade
+            </h2>
+            <p className="text-xs text-gray-500">
+              Compare grade-wise predicted prices and historical auction averages across market locations.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={benchmarkQuery.location}
+              onChange={(e) =>
+                setBenchmarkQuery((prev) => ({
+                  ...prev,
+                  location: e.target.value,
+                }))
+              }
+              aria-label="Select benchmark market location"
+              className="rounded-xl border border-[#d6cfb8] bg-[#faf8f2] px-3 py-2 text-xs outline-none focus:border-[#315d3d]"
+            >
+              <option value="">Primary Market (Default)</option>
+              {locationsList.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={benchmarkQuery.quantity}
+              onChange={(e) =>
+                setBenchmarkQuery((prev) => ({
+                  ...prev,
+                  quantity: e.target.value,
+                }))
+              }
+              aria-label="Reference lot weight kg"
+              placeholder="Qty (kg)"
+              className="w-24 rounded-xl border border-[#d6cfb8] bg-[#faf8f2] px-3 py-2 text-xs outline-none focus:border-[#315d3d]"
+            />
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {gradeSummary.map((item) => {
+            const pred = gradeBenchmarks?.[item.grade] || null;
+            return (
+              <div
+                key={item.grade}
+                className="flex flex-col justify-between rounded-2xl border border-[#e5dfcf] bg-[#faf8f2] p-5"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-[#203d2e]">
+                      {item.grade}
+                    </span>
+                    {pred && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          CONFIDENCE_BADGE[pred.confidence_label] ||
+                          "bg-gray-100 text-gray-800"
+                        }`}
+                      >
+                        {pred.confidence_label}
+                      </span>
+                    )}
+                  </div>
+
+                  {pred ? (
+                    <>
+                      <p className="mt-3 text-2xl font-bold text-[#315d3d]">
+                        ₹{pred.predicted_price_per_kg}/kg
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-gray-500">
+                        Range: ₹{pred.estimated_range.low}–₹
+                        {pred.estimated_range.high}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-3 text-sm font-semibold text-amber-800">
+                      Prediction unavailable (training needed)
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-4 border-t border-[#e5dfcf] pt-3 text-xs text-gray-600">
+                  <p>
+                    Historical Avg:{" "}
+                    <strong className="text-[#203d2e]">
+                      {item.avg_price !== null ? `₹${item.avg_price}/kg` : "No records"}
+                    </strong>
+                  </p>
+                  <p className="mt-0.5">
+                    Samples: <strong>{item.count}</strong>
+                    {item.latest_date ? ` • Last: ${item.latest_date}` : ""}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Grade Comparison Bar Chart + Price Trend Chart */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+          <h2 className="mb-4 text-lg font-bold text-[#203d2e]">
+            Grade-Wise Price Comparison
+          </h2>
+          <GradeComparisonChart
+            gradeSummary={gradeSummary}
+            gradePredictedBenchmarks={gradeBenchmarks}
+          />
+        </section>
+
+        <section className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-[#203d2e]">
+              Historical Price Trends
+            </h2>
+            <select
+              value={trendGradeFilter}
+              onChange={(e) => setTrendGradeFilter(e.target.value)}
+              aria-label="Filter trend chart grade"
+              className="rounded-xl border border-[#d6cfb8] bg-[#faf8f2] px-3 py-1.5 text-xs outline-none focus:border-[#315d3d]"
+            >
+              <option value="all">All Grades</option>
+              {GRADE_OPTIONS.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </div>
+          <HistoricalTrendChart
+            trendSeries={trendSeries}
+            activeGradeFilter={trendGradeFilter}
+          />
+        </section>
+      </div>
+
+      {/* Location Breakdown & Custom Buyer Estimator */}
+      {locationSummary.length > 0 && (
+        <section className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+          <h2 className="mb-4 text-lg font-bold text-[#203d2e]">
+            Historical Market Comparison by Location
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-[#e5dfcf] text-xs uppercase text-gray-500">
+                  <th className="py-2.5 pr-4">Location</th>
+                  <th className="py-2.5 pr-4">Auctions</th>
+                  <th className="py-2.5 pr-4">Volume</th>
+                  <th className="py-2.5 pr-4">Avg Price</th>
+                  <th className="py-2.5">Min–Max Range</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f0ebe0]">
+                {locationSummary.map((loc) => (
+                  <tr key={loc.location}>
+                    <td className="py-2.5 pr-4 font-bold text-[#203d2e]">
+                      {loc.location}
+                    </td>
+                    <td className="py-2.5 pr-4">{loc.count}</td>
+                    <td className="py-2.5 pr-4">{loc.total_quantity_kg} kg</td>
+                    <td className="py-2.5 pr-4 font-bold text-[#315d3d]">
+                      ₹{loc.avg_price}/kg
+                    </td>
+                    <td className="py-2.5 text-gray-600">
+                      ₹{loc.min_price}–₹{loc.max_price}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {renderCalculatorAndTrends()}
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-[#f5f2e8] text-[#233d2e]">
-      <Navbar role={user?.role || "farmer"} />
+      <Navbar role={role} />
 
-      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-        <Link
-          to={user?.role === "admin" ? "/admin-dashboard" : "/dashboard"}
-          className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-[#315d3d] hover:underline"
-        >
-          <ArrowLeft size={17} /> Back to Dashboard
-        </Link>
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+          <Link
+            to={role === "admin" ? "/admin-dashboard" : "/dashboard"}
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#315d3d] hover:underline"
+          >
+            <ArrowLeft size={17} /> Back to Dashboard
+          </Link>
 
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => loadData(true)}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#e5dfcf] bg-white px-4 py-2 text-xs font-bold text-[#203d2e] hover:bg-[#faf8f2] disabled:opacity-60"
+          >
+            <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
+            {refreshing ? "Refreshing..." : "Refresh Data"}
+          </button>
+        </div>
+
+        {/* Page Header */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-[#203d2e] sm:text-3xl">
-              Cardamom Price Prediction (Random Forest)
+              AI Cardamom Price Prediction
             </h1>
             <p className="mt-1 text-sm text-gray-600">
-              Predict price per kg using a scikit-learn Random Forest Regressor trained on historical lot and auction records.
+              {role === "admin"
+                ? "Manage verified historical auction records, review price reports, and train/evaluate the regression model."
+                : role === "buyer"
+                ? "Inspect predicted market prices, grade-wise benchmarks, and historical cardamom auction trends."
+                : "Estimate cardamom market prices, expected lot valuation, prediction confidence, and market trends."}
             </p>
           </div>
           <span
@@ -314,83 +756,47 @@ export default function PricePrediction() {
             }`}
           >
             {isTrained
-              ? "Trained Random Forest Loaded"
-              : "Untrained — Insufficient Dataset"}
+              ? `${modelInfo?.algorithm || "Regression"} Model Ready`
+              : "Insufficient Historical Data"}
           </span>
         </div>
 
-        {/* Model Readiness Banner */}
+        {/* Honest Model Readiness Banner */}
         {isTrained ? (
           <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">
             <div className="flex items-start gap-3">
-              <Cpu className="mt-0.5 shrink-0 text-[#315d3d]" size={20} />
+              <CheckCircle2 className="mt-0.5 shrink-0 text-[#315d3d]" size={20} />
               <div>
                 <p className="font-bold">
-                  {modelInfo?.model_name || "Trained Random Forest Regressor"}
+                  {modelInfo?.model_name || "Trained Regression Price Predictor"}
                 </p>
-                <p className="mt-1 text-xs">
-                  Trained on {modelInfo?.total_records} record(s) (Train:{" "}
-                  {modelInfo?.train_size}, Test: {modelInfo?.test_size}) •{" "}
-                  {modelInfo?.n_estimators} trees
+                <p className="mt-1 text-xs leading-relaxed">
+                  Evaluated on {modelInfo?.total_records} verified auction records (Train:{" "}
+                  {modelInfo?.train_size}, Held-Out Test: {modelInfo?.test_size}) • Test MAE:{" "}
+                  <strong>₹{metrics?.mae}/kg</strong> • RMSE:{" "}
+                  <strong>₹{metrics?.rmse}/kg</strong> • R²:{" "}
+                  <strong>{metrics?.r2 ?? "N/A"}</strong>
                 </p>
               </div>
             </div>
-
-            {user?.role === "admin" && (
-              <button
-                type="button"
-                onClick={handleAdminTrain}
-                disabled={training || !dsStatus?.ready}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#315d3d] px-4 py-2 text-xs font-bold text-white hover:bg-[#244a30] disabled:opacity-50"
-              >
-                <RefreshCw size={14} className={training ? "animate-spin" : ""} />
-                {training ? "Retraining..." : "Retrain Model"}
-              </button>
-            )}
           </div>
         ) : (
           <div className="mb-6 rounded-2xl border border-[#dfbd70] bg-[#fff9eb] p-5 text-sm text-[#6b4f18]">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <AlertTriangle className="mt-0.5 shrink-0 text-[#a47b32]" size={20} />
-                <div>
-                  <p className="font-bold">
-                    Random Forest Model Not Trained — Insufficient Historical Data
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed">
-                    {summary?.message}
-                  </p>
-                  <p className="mt-2 text-xs text-[#203d2e]">
-                    Available records: <strong>{dsStatus?.total_records ?? 0}</strong> /{" "}
-                    <strong>{dsStatus?.min_required_records ?? 15}</strong> required (DB:{" "}
-                    {dsStatus?.db_records_count ?? 0}, CSV:{" "}
-                    {dsStatus?.csv_records_count ?? 0}). Run{" "}
-                    <code className="font-semibold">
-                      {summary?.training_command || "python backend/ml/train_price_model.py"}
-                    </code>{" "}
-                    once enough records are available.
-                  </p>
-                </div>
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 shrink-0 text-[#a47b32]" size={20} />
+              <div>
+                <p className="font-bold">
+                  More Historical Auction Records Required — Predictions Unavailable
+                </p>
+                <p className="mt-1 text-xs leading-relaxed">
+                  {overview?.message} ELVORA does not fabricate market prices or show simulated predictions without trained model evaluation.
+                </p>
+                <p className="mt-2 text-xs font-semibold text-[#203d2e]">
+                  Current verified records: {dsStatus?.total_records ?? 0} /{" "}
+                  {dsStatus?.min_required_records ?? 15} minimum required.
+                </p>
               </div>
-
-              {user?.role === "admin" && (
-                <button
-                  type="button"
-                  onClick={handleAdminTrain}
-                  disabled={training || !dsStatus?.ready}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#315d3d] px-4 py-2 text-xs font-bold text-white hover:bg-[#244a30] disabled:opacity-50"
-                >
-                  <RefreshCw size={14} className={training ? "animate-spin" : ""} />
-                  {training ? "Training..." : "Train Model"}
-                </button>
-              )}
             </div>
-          </div>
-        )}
-
-        {trainMsg && (
-          <div className="mb-6 rounded-2xl border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-800">
-            {trainMsg}
           </div>
         )}
 
@@ -400,375 +806,145 @@ export default function PricePrediction() {
           </div>
         )}
 
-        {/* Evaluation Metrics or Database Summary */}
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {feedback && (
+          <div
+            className={`mb-6 flex items-center justify-between rounded-2xl border p-4 text-sm font-medium ${
+              feedback.type === "success"
+                ? "border-green-200 bg-green-50 text-green-800"
+                : "border-red-200 bg-red-50 text-red-700"
+            }`}
+          >
+            <span>{feedback.text}</span>
+            <button
+              onClick={() => setFeedback(null)}
+              className="ml-4 text-xs font-bold underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Top Key Stats */}
+        <div className="mb-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-[#e5dfcf] bg-white p-5 shadow-sm">
-            <p className="text-xs font-medium text-gray-500">
-              {isTrained ? "Model MAE (Test Set)" : "Available Lot Records"}
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="text-xs font-medium">Historical Records</span>
+              <Database size={18} className="text-[#315d3d]" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-[#203d2e]">
+              {filteredSummary?.total_records ?? 0}
             </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#e5dfcf] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="text-xs font-medium">Historical Avg Price</span>
+              <TrendingUp size={18} className="text-[#315d3d]" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-[#315d3d]">
+              {filteredSummary?.avg_price != null
+                ? `₹${filteredSummary.avg_price}/kg`
+                : "No records"}
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#e5dfcf] bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="text-xs font-medium">
+                {isTrained ? "Validation MAE" : "Observed Price Range"}
+              </span>
+              <Cpu size={18} className="text-[#a47b32]" />
+            </div>
             <p className="mt-2 text-2xl font-bold text-[#203d2e]">
               {isTrained && metrics
                 ? `₹${metrics.mae}/kg`
-                : summary?.sample_lots_count ?? 0}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-[#e5dfcf] bg-white p-5 shadow-sm">
-            <p className="text-xs font-medium text-gray-500">
-              {isTrained ? "Model RMSE (Test Set)" : "Recorded Auction Bids"}
-            </p>
-            <p className="mt-2 text-2xl font-bold text-[#315d3d]">
-              {isTrained && metrics
-                ? `₹${metrics.rmse}/kg`
-                : summary?.sample_bids_count ?? 0}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-[#e5dfcf] bg-white p-5 shadow-sm">
-            <p className="text-xs font-medium text-gray-500">
-              {isTrained ? "R² Score (Test Set)" : "Avg Expected Price"}
-            </p>
-            <p className="mt-2 text-2xl font-bold text-[#203d2e]">
-              {isTrained && metrics
-                ? metrics.r2 !== null && metrics.r2 !== undefined
-                  ? metrics.r2
-                  : "N/A"
-                : summary?.avg_expected_price != null
-                ? `₹${summary.avg_expected_price}/kg`
+                : filteredSummary?.min_price != null
+                ? `₹${filteredSummary.min_price}–₹${filteredSummary.max_price}`
                 : "N/A"}
             </p>
           </div>
+
           <div className="rounded-2xl border border-[#e5dfcf] bg-white p-5 shadow-sm">
-            <p className="text-xs font-medium text-gray-500">Avg Recorded Bid</p>
-            <p className="mt-2 text-2xl font-bold text-[#a47b32]">
-              {summary?.avg_bid_price != null
-                ? `₹${summary.avg_bid_price}/kg`
-                : "No bids yet"}
+            <div className="flex items-center justify-between text-gray-500">
+              <span className="text-xs font-medium">
+                {isTrained ? "Validation R²" : "Traded Volume"}
+              </span>
+              <ShieldCheck size={18} className="text-[#315d3d]" />
+            </div>
+            <p className="mt-2 text-2xl font-bold text-[#203d2e]">
+              {isTrained && metrics
+                ? metrics.r2 ?? "N/A"
+                : `${filteredSummary?.total_quantity_kg ?? 0} kg`}
             </p>
           </div>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-2">
-          {/* Prediction Form */}
-          <form
-            onSubmit={handlePredict}
-            className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm"
-          >
-            <div className="mb-4 flex items-center gap-2.5">
-              <div className="rounded-xl bg-[#e9f0e7] p-2.5 text-[#315d3d]">
-                <LineChart size={22} />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-[#203d2e]">
-                  Predict Price Per Kg
-                </h2>
-                <p className="text-xs text-gray-500">
-                  Enter lot features for Random Forest regression inference
-                </p>
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-sm font-semibold text-[#203d2e]">
-                  Moisture (%)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max="100"
-                  required
-                  value={form.moisture}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, moisture: e.target.value }))
-                  }
-                  className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 outline-none focus:border-[#315d3d]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-sm font-semibold text-[#203d2e]">
-                  Quantity (kg)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  value={form.quantity}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, quantity: e.target.value }))
-                  }
-                  className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 outline-none focus:border-[#315d3d]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-sm font-semibold text-[#203d2e]">
-                  Grade
-                </label>
-                <select
-                  value={form.grade}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, grade: e.target.value }))
-                  }
-                  className="w-full rounded-xl border border-[#d6cfb8] bg-white px-4 py-2.5 outline-none focus:border-[#315d3d]"
+        {/* Role-Based Views */}
+        {role === "admin" ? (
+          <div className="space-y-6">
+            <div className="flex flex-wrap gap-2">
+              {[
+                ["manage", "Historical Records, Reports & ML Training"],
+                ["trends", "Market Comparison & Trend Charts"],
+                ["predict", "Test Price Prediction"],
+              ].map(([tabKey, tabLabel]) => (
+                <button
+                  key={tabKey}
+                  type="button"
+                  onClick={() => setAdminTab(tabKey)}
+                  className={`rounded-xl px-4 py-2.5 text-sm font-bold transition ${
+                    adminTab === tabKey
+                      ? "bg-[#203d2e] text-white"
+                      : "border border-[#e5dfcf] bg-white text-[#233d2e] hover:bg-[#eae6d8]"
+                  }`}
                 >
-                  {GRADE_OPTIONS.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-sm font-semibold text-[#203d2e]">
-                  Location
-                </label>
-                <input
-                  type="text"
-                  value={form.location}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, location: e.target.value }))
-                  }
-                  placeholder="e.g. Kumily, Idukki"
-                  className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 outline-none focus:border-[#315d3d]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-sm font-semibold text-[#203d2e]">
-                  Base Expected Price (₹/kg)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  required
-                  value={form.expected_price_per_kg}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      expected_price_per_kg: e.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 outline-none focus:border-[#315d3d]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-sm font-semibold text-[#203d2e]">
-                  Harvest Month (1–12)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="12"
-                  required
-                  value={form.harvest_month}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, harvest_month: e.target.value }))
-                  }
-                  className="w-full rounded-xl border border-[#d6cfb8] px-4 py-2.5 outline-none focus:border-[#315d3d]"
-                />
-              </div>
+                  {tabLabel}
+                </button>
+              ))}
             </div>
 
-            <button
-              type="submit"
-              disabled={predicting}
-              className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#315d3d] py-3 font-bold text-white transition hover:bg-[#244a30] disabled:opacity-50"
-            >
-              {predicting ? (
-                <>
-                  <Loader2 size={18} className="animate-spin" />
-                  Running Random Forest...
-                </>
-              ) : (
-                <>
-                  <TrendingUp size={18} />
-                  Predict Price per Kg
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Prediction Output */}
-          <div className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-bold text-[#203d2e]">
-              Prediction &amp; Evaluation
-            </h2>
-
-            {!prediction ? (
-              <div className="flex h-72 flex-col items-center justify-center text-center text-gray-500">
-                <LineChart size={40} className="mb-3 text-[#315d3d]/40" />
-                <p className="text-sm font-medium">
-                  {isTrained
-                    ? "Submit lot features to obtain a Random Forest price prediction and tree-ensemble uncertainty range."
-                    : "Prediction is unavailable until at least 15 historical records are collected and the Random Forest model is trained."}
-                </p>
-              </div>
+            {adminTab === "manage" ? (
+              <AdminPriceRecordsSection
+                overview={overview}
+                records={adminRecords}
+                filters={adminFilters}
+                setFilters={setAdminFilters}
+                onResetFilters={() =>
+                  setAdminFilters({
+                    search: "",
+                    grade: "all",
+                    location: "all",
+                    start_date: "",
+                    end_date: "",
+                  })
+                }
+                onRefresh={() => loadData(true)}
+                onFeedback={setFeedback}
+              />
+            ) : adminTab === "trends" ? (
+              renderBuyerMarketView()
             ) : (
-              <div className="mt-4 space-y-4">
-                <div className="rounded-2xl bg-[#203d2e] p-5 text-white">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold uppercase tracking-widest text-[#dfbd70]">
-                      Predicted Price / kg
-                    </span>
-                    <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold">
-                      Random Forest Regressor
-                    </span>
-                  </div>
-
-                  <p className="mt-2 text-3xl font-bold">
-                    ₹{prediction.predicted_price_per_kg} / kg
-                  </p>
-
-                  {prediction.estimated_range && (
-                    <p className="mt-1 text-xs text-white/80">
-                      Ensemble spread (±1σ across trees): ₹
-                      {prediction.estimated_range.low} – ₹
-                      {prediction.estimated_range.high} / kg
-                    </p>
-                  )}
-
-                  {prediction.estimated_total_value && (
-                    <div className="mt-4 rounded-xl bg-white/10 p-3 text-sm">
-                      Estimated Lot Total ({form.quantity} kg):{" "}
-                      <span className="font-bold text-[#dfbd70]">
-                        ₹
-                        {Number(prediction.estimated_total_value).toLocaleString(
-                          "en-IN"
-                        )}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {metrics && (
-                  <div className="grid grid-cols-3 gap-3 text-center text-xs">
-                    <div className="rounded-xl bg-[#f5f2e8] p-3">
-                      <p className="text-gray-500">MAE</p>
-                      <p className="mt-0.5 font-bold text-[#203d2e]">
-                        ₹{metrics.mae}
-                      </p>
-                    </div>
-                    <div className="rounded-xl bg-[#f5f2e8] p-3">
-                      <p className="text-gray-500">RMSE</p>
-                      <p className="mt-0.5 font-bold text-[#203d2e]">
-                        ₹{metrics.rmse}
-                      </p>
-                    </div>
-                    <div className="rounded-xl bg-[#f5f2e8] p-3">
-                      <p className="text-gray-500">R²</p>
-                      <p className="mt-0.5 font-bold text-[#315d3d]">
-                        {metrics.r2 ?? "N/A"}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
+              renderCalculatorAndTrends()
             )}
           </div>
-        </div>
-
-        {/* Actual vs Predicted Visualization (when trained model evaluation exists) */}
-        {isTrained && actualVsPredicted.length > 0 && (
-          <section className="mt-8 rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
-            <h2 className="mb-4 text-lg font-bold text-[#203d2e]">
-              Actual vs. Predicted Price (Held-Out Test Evaluation)
-            </h2>
-            <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
-              <ActualVsPredictedChart points={actualVsPredicted} />
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm">
-                  <thead>
-                    <tr className="border-b border-[#e5dfcf] text-xs uppercase text-gray-500">
-                      <th className="py-2 pr-3">Lot</th>
-                      <th className="py-2 pr-3">Actual</th>
-                      <th className="py-2 pr-3">Predicted</th>
-                      <th className="py-2">Abs Error</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#f0ebe0]">
-                    {actualVsPredicted.map((row, idx) => (
-                      <tr key={idx}>
-                        <td className="py-2 pr-3 font-semibold text-[#203d2e]">
-                          {row.lot_name}
-                        </td>
-                        <td className="py-2 pr-3">₹{row.actual_price}</td>
-                        <td className="py-2 pr-3 font-bold text-[#315d3d]">
-                          ₹{row.predicted_price}
-                        </td>
-                        <td className="py-2 text-gray-600">
-                          ₹{row.absolute_error}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Real Historical Data Table */}
-        <section className="mt-8 rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
-          <div className="mb-4 flex items-center gap-2">
-            <Database size={18} className="text-[#315d3d]" />
-            <h2 className="text-lg font-bold text-[#203d2e]">
-              Historical Database Records ({summary?.historical_records?.length || 0})
-            </h2>
+        ) : role === "buyer" ? (
+          renderBuyerMarketView()
+        ) : (
+          <div className="space-y-8">
+            {renderCalculatorAndTrends()}
+            {gradeSummary.some((g) => g.count > 0) && (
+              <section className="rounded-3xl border border-[#e5dfcf] bg-white p-6 shadow-sm">
+                <h2 className="mb-4 text-lg font-bold text-[#203d2e]">
+                  Grade-Wise Market Comparison
+                </h2>
+                <GradeComparisonChart
+                  gradeSummary={gradeSummary}
+                  gradePredictedBenchmarks={gradeBenchmarks}
+                />
+              </section>
+            )}
           </div>
-
-          {!summary?.historical_records?.length ? (
-            <p className="rounded-2xl bg-[#f5f2e8] p-6 text-center text-sm text-gray-500">
-              No lot records in database yet.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-[#e5dfcf] text-xs uppercase text-gray-500">
-                    <th className="py-3 pr-4">Lot Name</th>
-                    <th className="py-3 pr-4">Grade</th>
-                    <th className="py-3 pr-4">Qty (kg)</th>
-                    <th className="py-3 pr-4">Moisture (%)</th>
-                    <th className="py-3 pr-4">Expected (₹/kg)</th>
-                    <th className="py-3 pr-4">Highest / Winning Bid</th>
-                    <th className="py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#f0ebe0]">
-                  {summary.historical_records.map((rec) => (
-                    <tr key={rec.id} className="hover:bg-[#faf8f2]">
-                      <td className="py-3 pr-4 font-semibold text-[#203d2e]">
-                        {rec.lot_name}
-                      </td>
-                      <td className="py-3 pr-4 text-gray-600">{rec.grade}</td>
-                      <td className="py-3 pr-4">{rec.quantity}</td>
-                      <td className="py-3 pr-4">{rec.moisture}%</td>
-                      <td className="py-3 pr-4 font-semibold">₹{rec.price_per_kg}</td>
-                      <td className="py-3 pr-4 font-semibold text-[#315d3d]">
-                        {rec.winning_bid
-                          ? `₹${rec.winning_bid} (Sold)`
-                          : rec.highest_bid
-                          ? `₹${rec.highest_bid}`
-                          : "—"}
-                      </td>
-                      <td className="py-3 capitalize">
-                        <span className="rounded-full bg-[#e9f0e7] px-2.5 py-0.5 text-xs font-bold text-[#315d3d]">
-                          {rec.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+        )}
       </div>
     </div>
   );

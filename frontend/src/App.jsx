@@ -21,6 +21,9 @@ import RegisterDryer from "./RegisterDryer";
 import AvailableDryers from "./AvailableDryers";
 import BookDryer from "./BookDryer";
 import AdminDryerManagement from "./AdminDryerManagement";
+import BuyerPayments from "./BuyerPayments";
+import FarmerPayments from "./FarmerPayments";
+import AdminPayments from "./AdminPayments";
 import Navbar from "./Navbar";
 import LotAuctionModal from "./LotAuctionModal";
 import EditLotModal from "./EditLotModal";
@@ -1495,6 +1498,9 @@ export default function App() {
         <Route path="/available-dryers" element={<AvailableDryers />} />
         <Route path="/book-dryer" element={<BookDryer />} />
         <Route path="/admin-dryers" element={<AdminDryerManagement />} />
+        <Route path="/buyer-payments" element={<BuyerPayments />} />
+        <Route path="/farmer-payments" element={<FarmerPayments />} />
+        <Route path="/admin-payments" element={<AdminPayments />} />
       </Routes>
     </BrowserRouter>
   );

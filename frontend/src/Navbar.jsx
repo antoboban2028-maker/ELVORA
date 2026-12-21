@@ -18,6 +18,7 @@ export default function Navbar({ role }) {
       ? [
           { to: "/admin-dashboard", label: "Admin Panel" },
           { to: "/admin-dryers", label: "Dryer Management" },
+          { to: "/admin-payments", label: "Payments" },
           { to: "/ai-grading", label: "AI Grading" },
           { to: "/price-prediction", label: "Price Prediction" },
         ]
@@ -36,6 +37,7 @@ export default function Navbar({ role }) {
               "/book-dryer",
             ],
           },
+          { to: "/farmer-payments", label: "Payments" },
           { to: "/ai-grading", label: "AI Grading" },
           { to: "/price-prediction", label: "Price Prediction" },
         ]
@@ -43,6 +45,7 @@ export default function Navbar({ role }) {
           { to: "/dashboard", label: "Dashboard" },
           { to: "/browse-lots", label: "Browse Lots" },
           { to: "/my-bids", label: "My Bids" },
+          { to: "/buyer-payments", label: "Payments" },
           { to: "/ai-grading", label: "AI Grading" },
           { to: "/price-prediction", label: "Price Prediction" },
         ];

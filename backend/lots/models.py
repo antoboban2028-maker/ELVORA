@@ -15,6 +15,9 @@ class Lot(models.Model):
     PAYMENT_STATUS_CHOICES = [
         ('not_applicable', 'Not Applicable'),
         ('pending_payment', 'Pending Payment'),
+        ('under_verification', 'Under Verification'),
+        ('paid', 'Paid'),
+        ('payment_rejected', 'Payment Rejected'),
     ]
 
     farmer = models.ForeignKey(User, on_delete=models.CASCADE)

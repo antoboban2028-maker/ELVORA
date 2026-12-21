@@ -14,6 +14,7 @@ urlpatterns = [
     path('api/accounts/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
 
     path('api/lots/', include('lots.urls')),
+    path('api/dryers/', include('dryers.urls')),
 ]
 
 if settings.DEBUG:

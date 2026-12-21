@@ -24,6 +24,7 @@ import {
 import Navbar from "./Navbar";
 import LotAuctionModal from "./LotAuctionModal";
 import CountdownTimer from "./CountdownTimer";
+import AdminDryerSection from "./AdminDryerSection";
 import {
   apiFetch,
   clearAuthTokens,
@@ -50,6 +51,7 @@ export default function AdminDashboard() {
   const [user, setUser] = useState(null);
   const [lots, setLots] = useState([]);
   const [users, setUsers] = useState([]);
+  const [dryers, setDryers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -84,9 +86,10 @@ export default function AdminDashboard() {
       }
       setUser(profile);
 
-      const [lotsResponse, usersResponse] = await Promise.all([
+      const [lotsResponse, usersResponse, dryersResponse] = await Promise.all([
         apiFetch("/api/lots/admin/all/"),
         apiFetch("/api/accounts/admin/users/"),
+        apiFetch("/api/dryers/admin/all/"),
       ]);
 
       if (!lotsResponse.ok) {
@@ -95,14 +98,19 @@ export default function AdminDashboard() {
       if (!usersResponse.ok) {
         throw new Error("Unable to load registered users.");
       }
+      if (!dryersResponse.ok) {
+        throw new Error("Unable to load registered dryers.");
+      }
 
-      const [lotsData, usersData] = await Promise.all([
+      const [lotsData, usersData, dryersData] = await Promise.all([
         lotsResponse.json(),
         usersResponse.json(),
+        dryersResponse.json(),
       ]);
 
       setLots(Array.isArray(lotsData) ? lotsData : []);
       setUsers(Array.isArray(usersData) ? usersData : []);
+      setDryers(Array.isArray(dryersData) ? dryersData : []);
       setError("");
     } catch (err) {
       setError(err.message || "Failed to load admin dashboard.");
@@ -805,6 +813,13 @@ export default function AdminDashboard() {
             </div>
           )}
         </section>
+
+        {/* Dryer Management Section */}
+        <AdminDryerSection
+          dryers={dryers}
+          onRefresh={() => fetchData(true)}
+          onFeedback={setFeedback}
+        />
       </main>
 
       {/* Approve & Set Auction End Time Modal */}

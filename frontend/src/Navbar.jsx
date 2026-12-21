@@ -17,6 +17,7 @@ export default function Navbar({ role }) {
     role === "admin"
       ? [
           { to: "/admin-dashboard", label: "Admin Panel" },
+          { to: "/admin-dryers", label: "Dryer Management" },
           { to: "/ai-grading", label: "AI Grading" },
           { to: "/price-prediction", label: "Price Prediction" },
         ]
@@ -25,6 +26,16 @@ export default function Navbar({ role }) {
           { to: "/dashboard", label: "Dashboard" },
           { to: "/add-lot", label: "Add Lot" },
           { to: "/my-lots", label: "My Lots" },
+          {
+            to: "/dryers",
+            label: "Dryer Management",
+            matchPaths: [
+              "/dryers",
+              "/register-dryer",
+              "/available-dryers",
+              "/book-dryer",
+            ],
+          },
           { to: "/ai-grading", label: "AI Grading" },
           { to: "/price-prediction", label: "Price Prediction" },
         ]
@@ -35,6 +46,11 @@ export default function Navbar({ role }) {
           { to: "/ai-grading", label: "AI Grading" },
           { to: "/price-prediction", label: "Price Prediction" },
         ];
+
+  const isLinkActive = (item) =>
+    item.matchPaths
+      ? item.matchPaths.includes(location.pathname)
+      : location.pathname === item.to;
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#e5dfcf] bg-white/95 backdrop-blur">
@@ -49,14 +65,14 @@ export default function Navbar({ role }) {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-2 lg:flex">
+        <nav className="hidden items-center gap-1.5 lg:flex">
           {links.map((item) => {
-            const active = location.pathname === item.to;
+            const active = isLinkActive(item);
             return (
               <Link
                 key={item.to}
                 to={item.to}
-                className={`rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
+                className={`rounded-xl px-3 py-2 text-sm font-semibold transition ${
                   active
                     ? "bg-[#315d3d] text-white"
                     : "text-[#233d2e] hover:bg-[#e9f0e7]"
@@ -92,7 +108,7 @@ export default function Navbar({ role }) {
         <div className="border-t border-[#e5dfcf] bg-white px-4 py-3 lg:hidden">
           <div className="flex flex-col gap-1.5">
             {links.map((item) => {
-              const active = location.pathname === item.to;
+              const active = isLinkActive(item);
               return (
                 <Link
                   key={item.to}

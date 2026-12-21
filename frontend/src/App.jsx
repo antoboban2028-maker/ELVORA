@@ -16,6 +16,11 @@ import MyBids from "./MyBids";
 import AdminDashboard from "./AdminDashboard";
 import AIGrading from "./AIGrading";
 import PricePrediction from "./PricePrediction";
+import DryerManagement from "./DryerManagement";
+import RegisterDryer from "./RegisterDryer";
+import AvailableDryers from "./AvailableDryers";
+import BookDryer from "./BookDryer";
+import AdminDryerManagement from "./AdminDryerManagement";
 import Navbar from "./Navbar";
 import LotAuctionModal from "./LotAuctionModal";
 import EditLotModal from "./EditLotModal";
@@ -56,6 +61,7 @@ import {
   Activity,
   Trophy,
   CreditCard,
+  Flame,
 } from "lucide-react";
 
 const features = [
@@ -521,12 +527,18 @@ function Dashboard() {
             </section>
 
             {/* Quick Tools */}
-            <section className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <section className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
               <DashboardCard
                 icon={Plus}
                 title="Add Cardamom Lot"
                 text="Submit new harvest details, moisture, location, and image for auction."
                 onClick={() => navigate("/add-lot")}
+              />
+              <DashboardCard
+                icon={Flame}
+                title="Dryer Management"
+                text="Register your cardamom dryer, browse approved dryers, or book drying capacity."
+                onClick={() => navigate("/dryers")}
               />
               <DashboardCard
                 icon={ScanLine}
@@ -1478,6 +1490,11 @@ export default function App() {
         <Route path="/my-bids" element={<MyBids />} />
         <Route path="/ai-grading" element={<AIGrading />} />
         <Route path="/price-prediction" element={<PricePrediction />} />
+        <Route path="/dryers" element={<DryerManagement />} />
+        <Route path="/register-dryer" element={<RegisterDryer />} />
+        <Route path="/available-dryers" element={<AvailableDryers />} />
+        <Route path="/book-dryer" element={<BookDryer />} />
+        <Route path="/admin-dryers" element={<AdminDryerManagement />} />
       </Routes>
     </BrowserRouter>
   );

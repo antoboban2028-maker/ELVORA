@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Leaf, LogOut, Menu, X } from "lucide-react";
+import NotificationDropdown from "./NotificationDropdown";
 import { clearAuthTokens } from "./api";
 
 export default function Navbar({ role }) {
@@ -68,14 +69,14 @@ export default function Navbar({ role }) {
           </span>
         </Link>
 
-        <nav className="hidden items-center gap-1.5 lg:flex">
+        <nav className="hidden items-center gap-1 lg:flex">
           {links.map((item) => {
             const active = isLinkActive(item);
             return (
               <Link
                 key={item.to}
                 to={item.to}
-                className={`rounded-xl px-3 py-2 text-sm font-semibold transition ${
+                className={`rounded-xl px-2.5 py-2 text-sm font-semibold transition ${
                   active
                     ? "bg-[#315d3d] text-white"
                     : "text-[#233d2e] hover:bg-[#e9f0e7]"
@@ -88,6 +89,8 @@ export default function Navbar({ role }) {
         </nav>
 
         <div className="flex items-center gap-2">
+          <NotificationDropdown />
+
           <button
             onClick={handleLogout}
             className="hidden items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-100 sm:flex"

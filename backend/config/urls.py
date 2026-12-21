@@ -17,6 +17,7 @@ urlpatterns = [
     path('api/dryers/', include('dryers.urls')),
     path('api/price-prediction/', include('price_prediction.urls')),
     path('api/payments/', include('payments.urls')),
+    path('api/notifications/', include('notifications.urls')),
 ]
 
 if settings.DEBUG:

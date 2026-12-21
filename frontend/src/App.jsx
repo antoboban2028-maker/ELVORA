@@ -24,6 +24,7 @@ import AdminDryerManagement from "./AdminDryerManagement";
 import BuyerPayments from "./BuyerPayments";
 import FarmerPayments from "./FarmerPayments";
 import AdminPayments from "./AdminPayments";
+import NotificationCenter from "./NotificationCenter";
 import Navbar from "./Navbar";
 import LotAuctionModal from "./LotAuctionModal";
 import EditLotModal from "./EditLotModal";
@@ -1501,6 +1502,7 @@ export default function App() {
         <Route path="/buyer-payments" element={<BuyerPayments />} />
         <Route path="/farmer-payments" element={<FarmerPayments />} />
         <Route path="/admin-payments" element={<AdminPayments />} />
+        <Route path="/notifications" element={<NotificationCenter />} />
       </Routes>
     </BrowserRouter>
   );
